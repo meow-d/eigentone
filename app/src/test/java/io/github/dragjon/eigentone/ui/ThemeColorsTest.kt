@@ -54,11 +54,55 @@ class ThemeColorsTest {
         }
     }
 
+    private fun checkLayers(name: String, t: ThemeColors) {
+        val layers = listOf(
+            "page/bar" to (t.background to t.bar),
+            "page/surface" to (t.background to t.surface),
+            "surface/surfaceHigh" to (t.surface to t.surfaceHigh),
+            "surfaceHigh/tooltip" to (t.surfaceHigh to t.tooltip),
+            "page/tooltip" to (t.background to t.tooltip),
+        )
+        for ((pair, colours) in layers) {
+            val got = contrast(colours.first, colours.second)
+            assertTrue("$name $pair is only :1", got >= 1.06)
+        }
+        val tones = listOf(t.background, t.bar, t.surface, t.surfaceHigh, t.tooltip)
+        for (i in tones.indices) for (j in i + 1 until tones.size) {
+            assertTrue("$name layers $i and $j are the same", tones[i] != tones[j])
+        }
+    }
+
     @Test
     fun theDarkThemeIsReadable() = checkTheme(DarkColors)
 
     @Test
     fun theLightThemeIsReadable() = checkTheme(LightColors)
+
+    @Test
+    fun fixedThemesHaveSeparateLayers() {
+        checkLayers("dark", DarkColors)
+        checkLayers("light", LightColors)
+    }
+
+    @Test
+    fun generatedSchemesKeepLayersSeparated() {
+        checkLayers("default dark scheme", themeColors(androidx.compose.material3.darkColorScheme(), true, false))
+        checkLayers("default light scheme", themeColors(androidx.compose.material3.lightColorScheme(), false, false))
+        for (dark in listOf(true, false)) {
+            for (seed in listOf(null, SeedScheme.DEFAULT_SEED, 0xFFD32F2F, 0xFF00897B)) {
+                val scheme = SeedScheme.scheme(SeedScheme.Look(seed), dark)
+                checkLayers("seed $seed dark=$dark", themeColors(scheme, dark, false))
+            }
+        }
+    }
+
+    @Test
+    fun highContrastKeepsLayersSeparated() {
+        for (dark in listOf(true, false)) {
+            val scheme = SeedScheme.scheme(SeedScheme.Look(null), dark)
+            checkLayers("high contrast dark=$dark", themeColors(scheme, dark, true))
+        }
+    }
 
     @Test
     fun railsCanBeSeenInLightDialogs() {

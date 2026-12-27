@@ -76,18 +76,18 @@ data class ThemeColors(
  * strip are the only colour on screen. Amber means one thing: lit or active, like a glowing meter.
  */
 val DarkColors = ThemeColors(
-    background = Color(0xFF0F0F0F),
-    bar = Color(0xFF090909),
+    background = Color(0xFF0E0E0E),
+    bar = Color(0xFF000000),
     strip = Color(0xFF174035),
     stripDim = Color(0xFFBFD3C9),
     stripText = Color(0xFFEEEEEA),
     stripOn = Color(0xFFFFC24A),
     stripDanger = Color(0xFFFF9A5C),
     stripPanel = Color(0xFF1F4B3F),
-    surface = Color(0xFF191919),
-    surfaceHigh = Color(0xFF252525),
-    tooltip = Color(0xFF292929),
-    line = Color(0xFF2D2D2D),
+    surface = Color(0xFF171717),
+    surfaceHigh = Color(0xFF1F1F1F),
+    tooltip = Color(0xFF272727),
+    line = Color(0xFF323232),
     outline = Color(0xFF909090),
     track = Color(0xFF767676),
     text = Color(0xFFF2F2F2),
@@ -111,22 +111,22 @@ val DarkColors = ThemeColors(
  */
 val LightColors = ThemeColors(
     background = Color(0xFFFFFFFF),
-    bar = Color(0xFFF7F7F7),
+    bar = Color(0xFFEDEDED),
     strip = Color(0xFFFFE7C7),
     stripDim = Color(0xFF6B5640),
     stripText = Color(0xFF1A1206),
     stripOn = Color(0xFF8A4200),
     stripDanger = Color(0xFF8A1A00),
     stripPanel = Color(0xFFFFF2E1),
-    surface = Color(0xFFF4F4F4),
-    surfaceHigh = Color(0xFFEAEAEA),
-    tooltip = Color(0xFFFFFFFF),
-    line = Color(0xFFE5E5E5),
-    outline = Color(0xFF868686),
-    track = Color(0xFF8A8A8A),
+    surface = Color(0xFFE8E8E8),
+    surfaceHigh = Color(0xFFD9D9D9),
+    tooltip = Color(0xFFF7F7F7),
+    line = Color(0xFFD2D2D2),
+    outline = Color(0xFF6B6B6B),
+    track = Color(0xFF707070),
     text = Color(0xFF1F1F1F),
-    textDim = Color(0xFF5F5F5F),
-    lit = Color(0xFFB35300),
+    textDim = Color(0xFF4F4F4F),
+    lit = Color(0xFF9E4500),
     litFill = Color(0xFFFFB21A),
     litPressed = Color(0xFFF2A100),
     onLit = Color(0xFF241800),
@@ -227,14 +227,21 @@ object Palette {
  * The same colours with quiet text, hairlines and tracks drawn nearer the main text, for anyone who finds
  * the dim greys hard to read.
  */
-internal fun ThemeColors.contrasted(): ThemeColors {
+internal fun ThemeColors.contrasted(dark: Boolean = Palette.dark): ThemeColors {
     fun toward(from: Color, to: Color, amount: Float) = androidx.compose.ui.graphics.lerp(from, to, amount)
+    val light = Color.White
+    val darkTone = Color.Black
     return copy(
         textDim = toward(textDim, text, 0.5f),
         line = toward(line, outline, 0.6f),
         outline = toward(outline, text, 0.35f),
         track = toward(track, text, 0.3f),
         stripDim = toward(stripDim, stripText, 0.5f),
+        // High contrast is an accessibility boost: separate the layers further instead of leaving them flat.
+        bar = toward(bar, if (dark) darkTone else text, 0.25f),
+        surface = toward(surface, if (dark) light else text, 0.12f),
+        surfaceHigh = toward(surfaceHigh, if (dark) light else text, 0.12f),
+        tooltip = toward(tooltip, if (dark) light else text, 0.12f),
     )
 }
 
@@ -383,31 +390,32 @@ private val Corners = Shapes(
  */
 private fun fromScheme(s: androidx.compose.material3.ColorScheme, fixed: ThemeColors, dark: Boolean): ThemeColors {
     fun over(top: Color, alpha: Float, under: Color) = androidx.compose.ui.graphics.lerp(under, top, alpha)
+    val background = s.surface
+    // The generated scheme sets every layer, but its container tones sit too close together to read as layers.
+    // Build the ladder from the generated page colour with fixed steps, so every scheme keeps the same hierarchy.
+    val bar = over(Color.Black, if (dark) DARK_BAR_STEP else LIGHT_BAR_STEP, background)
+    val surface = over(if (dark) Color.White else Color.Black, if (dark) DARK_PANEL_STEP else LIGHT_PANEL_STEP, background)
+    val surfaceHigh = over(if (dark) Color.White else Color.Black, if (dark) DARK_RAISED_STEP else LIGHT_RAISED_STEP, background)
+    val tooltip = if (dark) {
+        over(Color.White, DARK_TOOLTIP_STEP, background)
+    } else {
+        over(Color.Black, LIGHT_TOOLTIP_STEP, background)
+    }
     return fixed.copy(
-        // The same arrangement in both themes (user decision): the page in Material's surface tone, and the bars in
-        // its lowest, a shade apart from the page, near-black at night and white by day.
-        background = s.surface,
-        // Material's lowest tone: near-black framing the page at night, and white by day (user decisions).
-        bar = s.surfaceContainerLowest,
+        background = background,
+        bar = bar,
         // The tab bar's own surface, so the two read as a pair at top and bottom, with the colour only on what's lit
-        // inside it. Filled with the colour it looked like a bigger toggle, and tinted grey it looked muddy (user decision).
+        // inside it.
         strip = s.surfaceContainerLowest,
         stripDim = s.onSurfaceVariant,
         stripText = s.onSurface,
         stripOn = s.primary,
-        // A lighter shade of the strip's own colour for its drawer.
-        // At night the strip's colour is a pale tint, so its drawer goes a shade deeper; by day a shade lighter.
-        // The drawer is the strip itself carried on down, in the same colour with the same text, set apart only by a
-        // faint line and its shadow. A different tone flipped light and dark between the two, so they read as two
-        // pieces rather than one bar opening (user decision).
         stripPanel = s.surfaceContainerLowest,
-        // Half a step off the page in both themes: panels are felt rather than seen, as the graph's is, with the space
-        // between them doing more of the grouping (user decision).
-        surface = over(s.surfaceContainerLow, PANEL_STEP, s.surface),
-        surfaceHigh = s.surfaceContainerHighest,
-        // Menus and dialogs: a raised grey at night, and white with their shadow by day, rather than a dark grey on white.
-        tooltip = if (dark) s.surfaceContainerHigh else s.surfaceContainerLowest,
-        line = s.outlineVariant,
+        surface = surface,
+        surfaceHigh = surfaceHigh,
+        tooltip = tooltip,
+        // The design's hairline: a small step from the panel toward the text, not Material's stronger outline variant.
+        line = over(s.onSurface, HAIRLINE_STEP, surface),
         outline = s.outline,
         track = s.outline,
         text = s.onSurface,
@@ -444,9 +452,18 @@ fun EigentoneTheme(dark: Boolean, look: SeedScheme.Look = SeedScheme.Look(null),
     MaterialTheme(colorScheme = scheme, typography = Type, shapes = Corners, content = content)
 }
 
-/** How far a panel steps from the page towards Material's low container: half way, for quiet panels. */
-private const val PANEL_STEP = 0.55f
+// Layer steps from the page colour. Dark themes step panels lighter and the bar darker; light themes step down from
+// the page. Kept in one place so generated schemes get the same visible hierarchy as the fixed palettes.
+private const val DARK_BAR_STEP = 0.5f
+private const val DARK_PANEL_STEP = 0.04f
+private const val DARK_RAISED_STEP = 0.07f
+private const val DARK_TOOLTIP_STEP = 0.10f
+private const val LIGHT_BAR_STEP = 0.07f
+private const val LIGHT_PANEL_STEP = 0.09f
+private const val LIGHT_RAISED_STEP = 0.15f
+private const val LIGHT_TOOLTIP_STEP = 0.03f
+private const val HAIRLINE_STEP = 0.12f
 
 /** The app's colours from a Material scheme, as the theme wears them. */
 internal fun themeColors(scheme: androidx.compose.material3.ColorScheme, dark: Boolean, highContrast: Boolean): ThemeColors =
-    fromScheme(scheme, if (dark) DarkColors else LightColors, dark).let { if (highContrast) it.contrasted() else it }
+    fromScheme(scheme, if (dark) DarkColors else LightColors, dark).let { if (highContrast) it.contrasted(dark) else it }
