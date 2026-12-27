@@ -65,6 +65,8 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.padding
@@ -508,6 +510,7 @@ private fun <T> screenFade() = tween<T>(SCREEN_MS / 2)
 private const val SCREEN_MS = 300
 
 /** The app itself: the bars, the strip, and the tab that's open. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AppScreen(
     state: AppState,
@@ -758,6 +761,7 @@ private fun AppScreen(
             val bottomInset = padding.calculateBottomPadding()
             val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            val imeVisible = WindowInsets.isImeVisible
             // Floating notes sit just above the tab pill, not above the fade band over it, so they keep their usual gap.
             val barsInset = (bottomInset - TAB_BAND_FADE_DP.dp).coerceAtLeast(0.dp)
             Box(
@@ -813,7 +817,11 @@ private fun AppScreen(
                         }
                         val settingsPage = t == Tab.SYSTEM
                         val pageTop = if (settingsPage) statusTop + PAGE_TOP_DP.dp else topInset + stripBand + PAGE_TOP_DP.dp
-                        val pageBottom = if (settingsPage) navBottom + UNSAVED_BAR_ROOM_DP.dp else bottomInset + UNSAVED_BAR_ROOM_DP.dp
+                        val pageBottom = when {
+                            imeVisible -> 16.dp
+                            settingsPage -> navBottom + UNSAVED_BAR_ROOM_DP.dp
+                            else -> bottomInset + UNSAVED_BAR_ROOM_DP.dp
+                        }
                         CompositionLocalProvider(
                             LocalPageShown provides shownNow,
                             LocalTopCover provides pageTop,
@@ -881,6 +889,7 @@ private fun AppScreen(
                                         }
                                     }
                                     .pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }
+                                    .then(if (imeVisible) Modifier.imePadding() else Modifier)
                                     .verticalScroll(scrolls.getValue(t)),
                                 contentAlignment = Alignment.TopCenter,
                             ) {
@@ -2465,7 +2474,7 @@ private fun <T> EqDropdownField(
     }
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun EqNumberField(
     value: Double,
@@ -2483,10 +2492,11 @@ private fun EqNumberField(
     val currentValue = androidx.compose.runtime.rememberUpdatedState(value)
     val focusManager = LocalFocusManager.current
     val requester = remember { BringIntoViewRequester() }
+    val imeVisible = WindowInsets.isImeVisible
     LaunchedEffect(value, enabled) {
         if (!focused) text = if (enabled) format(value) else "—"
     }
-    LaunchedEffect(focused) {
+    LaunchedEffect(focused, imeVisible) {
         if (focused) {
             kotlinx.coroutines.delay(220)
             requester.bringIntoView()
