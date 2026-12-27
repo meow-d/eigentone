@@ -68,6 +68,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -1397,6 +1398,7 @@ private fun EqTab(state: AppState) {
                 updateFilter(id) { f -> f.copy(freq = freq, gainDb = if (f.type.hasGain) gain else f.gainDb) }
             },
             onDragEnd = Repo::commit,
+            onDragQ = { id, q -> updateFilter(id) { it.copy(q = q) } },
         )
             // Explains the spectrum while it shows, faint so it doesn't compete with the curve.
             if (state.analyser) {
@@ -1501,12 +1503,11 @@ private fun EqTab(state: AppState) {
             style = MaterialTheme.typography.bodyMedium,
         )
     } else {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             FilterListHeader()
             filters.forEachIndexed { index, filter ->
                 FilterRow(
                     filter = filter,
-                    selected = filter.id == selectedId,
                     place = index,
                     count = filters.size,
                     dynamicPlaced = filter.id in dynamicPlaced,
@@ -2299,14 +2300,13 @@ private fun FilterListHeader() {
         Text(stringResource(R.string.ui_eq_hz), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f))
         Text(stringResource(R.string.ui_eq_db), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(0.95f))
         Text(stringResource(R.string.ui_eq_q), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(0.75f))
-        Spacer(Modifier.size(48.dp))
+        Spacer(Modifier.width(40.dp))
     }
 }
 
 @Composable
 private fun FilterRow(
     filter: Filter,
-    selected: Boolean,
     place: Int,
     count: Int,
     dynamicPlaced: Boolean,
@@ -2319,7 +2319,6 @@ private fun FilterRow(
         Modifier
             .fillMaxWidth()
             .clip(PanelShape)
-            .background(if (selected) Palette.SurfaceHigh else Palette.Surface)
             .clickable(role = Role.Button, onClick = onSelect)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -2366,8 +2365,8 @@ private fun FilterRow(
             modifier = Modifier.weight(0.75f),
             description = stringResource(R.string.ui_q),
         )
-        IconButton(onClick = { options = true }, modifier = Modifier.size(48.dp)) {
-            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.ui_band_options), tint = Palette.TextDim)
+        Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(role = Role.Button) { options = true }, contentAlignment = Alignment.Center) {
+            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.ui_band_options), tint = Palette.TextDim, modifier = Modifier.size(20.dp))
         }
     }
     if (options) {
@@ -2410,17 +2409,17 @@ private fun <T> EqDropdownField(
         Row(
             Modifier
                 .fillMaxWidth()
-                .heightIn(min = 44.dp)
+                .heightIn(min = 36.dp)
                 .clip(Corner.small)
                 .border(1.dp, Palette.KeyBorder, Corner.small)
                 .clickable(role = Role.DropdownList) { open = true }
-                .padding(start = 8.dp, end = 2.dp),
+                .padding(start = 7.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val label = options.firstOrNull { it.first == value }?.second ?: options.firstOrNull()?.second.orEmpty()
             Text(
                 label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelLarge.copy(fontSize = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp)),
                 color = Palette.Text,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -2430,7 +2429,7 @@ private fun <T> EqDropdownField(
                 Icons.Filled.ArrowDropDown,
                 contentDescription = contentDescription,
                 tint = Palette.TextDim,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
@@ -2481,14 +2480,15 @@ private fun EqNumberField(
         enabled = enabled,
         singleLine = true,
         textStyle = Readout.copy(
-            fontSize = MaterialTheme.typography.labelLarge.fontSize,
+            fontSize = androidx.compose.ui.unit.TextUnit(13f, androidx.compose.ui.unit.TextUnitType.Sp),
+            lineHeight = androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp),
             color = if (enabled) Palette.Text else Palette.TextDim.copy(alpha = 0.5f),
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         ),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { finish() }),
         modifier = modifier
-            .heightIn(min = 44.dp)
+            .heightIn(min = 36.dp)
             .clip(Corner.small)
             .border(1.dp, if (focused) Palette.Lit else Palette.KeyBorder, Corner.small)
             .onFocusChanged { state ->
@@ -2498,7 +2498,7 @@ private fun EqNumberField(
             .semantics { contentDescription = description },
         decorationBox = { inner ->
             Box(
-                Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 3.dp),
+                Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(horizontal = 2.dp),
                 contentAlignment = Alignment.Center,
             ) { inner() }
         },

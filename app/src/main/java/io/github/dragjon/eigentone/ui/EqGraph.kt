@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import java.util.Locale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -35,6 +37,7 @@ import io.github.dragjon.eigentone.data.Processing
 import io.github.dragjon.eigentone.dsp.Eq
 import io.github.dragjon.eigentone.dsp.Filter
 import kotlin.math.hypot
+import kotlin.math.pow
 
 private const val RANGE_DB = 18.0
 private const val GHOST_MIN_DIFFERENCE_DB = 0.05
@@ -79,6 +82,7 @@ fun EqGraph(
     onSelect: (Int) -> Unit,
     onDrag: (id: Int, freq: Double, gainDb: Double) -> Unit,
     onDragEnd: () -> Unit,
+    onDragQ: (id: Int, q: Double) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     heightDp: Int = 260,
     /** An animated height, read only while laying out, so a resize doesn't rebuild the graph every frame. */
@@ -93,6 +97,17 @@ fun EqGraph(
 ) {
     val currentFilters by rememberUpdatedState(filters)
     val currentSelected by rememberUpdatedState(selectedId)
+    val dragQ by rememberUpdatedState(onDragQ)
+    val editing = filters.firstOrNull { it.id == selectedId }
+    val editingType = editing?.let { filterTypeLabel(it.type) }.orEmpty()
+    val editingText = editing?.let { f ->
+        buildList {
+            if (editingType.isNotEmpty()) add(editingType)
+            add(formatGraphHz(f.freq))
+            if (f.type.hasGain) add(signedDb(f.gainDb))
+            if (!(f.type.hasSlope && Eq.slopeOf(f) == 6)) add(String.format(Locale.US, "Q %.2f", f.q))
+        }.joinToString("  ")
+    }.orEmpty()
     // Room for every label, as the default of 8 laid each one out again on every draw.
     val measurer = rememberTextMeasurer(cacheSize = 32)
     val labelStyle = ChartLabel.copy(color = Palette.TextDim)
@@ -146,10 +161,63 @@ fun EqGraph(
             }
             .pointerInput(Unit) {
                 val touchRadius = 32.dp.toPx()
+                val edgePad = EDGE_PAD_DP.dp.toPx()
+                val moveOffset = MOVE_OFFSET_DP.dp.toPx()
+                val qBase = Q_BASE_DP.dp.toPx()
+                val qTravel = Q_TRAVEL_DP.dp.toPx()
+                val handleGrab = HANDLE_GRAB_DP.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     val w = size.width.toFloat()
                     val h = size.height.toFloat()
+                    val selected = currentFilters.firstOrNull { it.id == currentSelected }
+                    val geom = selected?.let { filterGeometry(it, w, h, edgePad, moveOffset, qBase, qTravel) }
+                    val onQ = geom?.q != null && (down.position - geom.q).getDistance() <= handleGrab
+                    val onMove = geom != null && (down.position - geom.move).getDistance() <= handleGrab
+                    if (selected != null && geom != null && onQ) {
+                        down.consume()
+                        var moved = false
+                        val startQ = qNorm(selected.q)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!moved && (change.position - down.position).getDistance() >= viewConfiguration.touchSlop) moved = true
+                            if (moved && change.position != change.previousPosition) {
+                                val t = (startQ + (change.position.x - down.position.x) / qTravel).coerceIn(0.0, 1.0)
+                                dragQ(selected.id, qFromNorm(t))
+                            }
+                            change.consume()
+                            if (!change.pressed) break
+                        }
+                        if (moved) onDragEnd()
+                        return@awaitEachGesture
+                    }
+                    if (selected != null && geom != null && onMove) {
+                        down.consume()
+                        var moved = false
+                        val startLog = Eq.logPosition(selected.freq)
+                        val startGain = selected.gainDb
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!moved && (change.position - down.position).getDistance() >= viewConfiguration.touchSlop) moved = true
+                            if (moved && change.position != change.previousPosition) {
+                                val dx = change.position.x - down.position.x
+                                val dy = change.position.y - down.position.y
+                                val freq = Eq.logFreq((startLog + (dx / w).toDouble()).coerceIn(0.0, 1.0))
+                                val gain = if (selected.type.hasGain) {
+                                    (startGain - (dy / h).toDouble() * 2 * rangeDb).coerceIn(-Eq.MAX_GAIN, Eq.MAX_GAIN)
+                                } else {
+                                    startGain
+                                }
+                                onDrag(selected.id, freq, gain)
+                            }
+                            change.consume()
+                            if (!change.pressed) break
+                        }
+                        if (moved) onDragEnd()
+                        return@awaitEachGesture
+                    }
                     val distances = currentFilters.map { f ->
                         val fx = xOf(f.freq, w)
                         val fy = yOf(if (f.type.hasGain) f.gainDb else 0.0, h)
@@ -346,6 +414,17 @@ fun EqGraph(
         Canvas(Modifier.matchParentSize().graphicsLayer {}) {
         val w = size.width
         val h = size.height
+        val geom = editing?.let {
+            filterGeometry(
+                it, w, h, EDGE_PAD_DP.dp.toPx(), MOVE_OFFSET_DP.dp.toPx(),
+                Q_BASE_DP.dp.toPx(), Q_TRAVEL_DP.dp.toPx(),
+            )
+        }
+        if (editing != null && geom != null) {
+            val stem = Palette.Accent.copy(alpha = if (editing.enabled) 0.55f else 0.3f)
+            drawLine(stem, geom.node, geom.move, strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+            geom.q?.let { drawLine(stem, geom.node, it, strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round) }
+        }
         // The active knob last, so it's always on top of the others, the curve and the labels (user decision).
         filters.map { it to focus(it.id) }.sortedBy { it.second }.forEach { (f, shown) ->
             val center = Offset(xOf(f.freq, w), yOf(if (f.type.hasGain) f.gainDb else 0.0, h))
@@ -371,9 +450,115 @@ fun EqGraph(
                 drawText(side, topLeft = Offset(center.x + radius + 2.dp.toPx(), center.y - radius - side.size.height / 2))
             }
         }
+        if (editing != null && geom != null) {
+            val handleColour = if (editing.enabled) Palette.Accent else Palette.Accent.copy(alpha = 0.6f)
+            val ink = Palette.OnAccent
+            val moveRadius = MOVE_HANDLE_RADIUS_DP.dp.toPx()
+            drawCircle(handleColour, moveRadius, geom.move)
+            val dot = 1.3.dp.toPx()
+            val dotOff = 2.7.dp.toPx()
+            for (dx in listOf(-dotOff, dotOff)) {
+                for (dy in listOf(-dotOff, dotOff)) drawCircle(ink, dot, geom.move + Offset(dx, dy))
+            }
+            geom.q?.let { q ->
+                val qw = Q_HANDLE_W_DP.dp.toPx()
+                val qh = Q_HANDLE_H_DP.dp.toPx()
+                drawRoundRect(
+                    handleColour,
+                    topLeft = Offset(q.x - qw / 2, q.y - qh / 2),
+                    size = Size(qw, qh),
+                    cornerRadius = CornerRadius(qh / 2),
+                )
+                val aw = 4.5.dp.toPx()
+                val ah = 3.dp.toPx()
+                val stroke = 1.5.dp.toPx()
+                drawLine(ink, Offset(q.x - aw, q.y), Offset(q.x + aw, q.y), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(ink, Offset(q.x - aw, q.y), Offset(q.x - aw + 3.dp.toPx(), q.y - ah), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(ink, Offset(q.x - aw, q.y), Offset(q.x - aw + 3.dp.toPx(), q.y + ah), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(ink, Offset(q.x + aw, q.y), Offset(q.x + aw - 3.dp.toPx(), q.y - ah), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawLine(ink, Offset(q.x + aw, q.y), Offset(q.x + aw - 3.dp.toPx(), q.y + ah), strokeWidth = stroke, cap = StrokeCap.Round)
+            }
+            if (editingText.isNotEmpty()) {
+                val style = Readout.copy(fontSize = 11.sp, lineHeight = 14.sp, color = Palette.Text)
+                val measured = measurer.measure(editingText, style)
+                val padH = 6.dp.toPx()
+                val padV = 4.dp.toPx()
+                val chipW = measured.size.width + padH * 2
+                val chipH = measured.size.height + padV * 2
+                val margin = 3.dp.toPx()
+                val gap = 8.dp.toPx()
+                val left = (geom.node.x - chipW / 2).coerceIn(margin, (w - chipW - margin).coerceAtLeast(margin))
+                val wanted = if (geom.node.y - chipH - gap >= margin) geom.node.y - chipH - gap else geom.move.y + MOVE_HANDLE_RADIUS_DP.dp.toPx() + gap
+                val top = wanted.coerceIn(margin, (h - chipH - margin).coerceAtLeast(margin))
+                drawText(measured, topLeft = Offset(left + padH, top + padV))
+            }
+        }
         }
     }
 }
+
+
+@Composable
+private fun filterTypeLabel(type: io.github.dragjon.eigentone.dsp.FilterType): String = stringResource(
+    when (type) {
+        io.github.dragjon.eigentone.dsp.FilterType.BELL -> R.string.ui_bell
+        io.github.dragjon.eigentone.dsp.FilterType.LOW_SHELF -> R.string.ui_low_shelf
+        io.github.dragjon.eigentone.dsp.FilterType.HIGH_SHELF -> R.string.ui_high_shelf
+        io.github.dragjon.eigentone.dsp.FilterType.TILT -> R.string.ui_tilt
+        io.github.dragjon.eigentone.dsp.FilterType.HIGH_PASS -> R.string.ui_high_pass
+        io.github.dragjon.eigentone.dsp.FilterType.LOW_PASS -> R.string.ui_low_pass
+        io.github.dragjon.eigentone.dsp.FilterType.NOTCH -> R.string.ui_notch
+        io.github.dragjon.eigentone.dsp.FilterType.BAND_PASS -> R.string.ui_band_pass
+        io.github.dragjon.eigentone.dsp.FilterType.CURVE -> R.string.ui_bell
+    },
+)
+
+private fun formatGraphHz(hz: Double): String =
+    if (hz >= 1000) String.format(Locale.US, "%.2f kHz", hz / 1000) else String.format(Locale.US, "%.0f Hz", hz)
+
+private fun qNorm(q: Double): Double =
+    (kotlin.math.ln(q.coerceIn(Eq.MIN_Q, Eq.MAX_Q) / Eq.MIN_Q) / kotlin.math.ln(Eq.MAX_Q / Eq.MIN_Q))
+
+private fun qFromNorm(t: Double): Double = Eq.MIN_Q * (Eq.MAX_Q / Eq.MIN_Q).pow(t)
+
+private data class FilterGeometry(val node: Offset, val move: Offset, val q: Offset?)
+
+private fun filterGeometry(
+    f: Filter,
+    w: Float,
+    h: Float,
+    edgePad: Float,
+    moveOffset: Float,
+    qBase: Float,
+    qTravel: Float,
+): FilterGeometry {
+    val node = Offset(xOf(f.freq, w), yOf(if (f.type.hasGain) f.gainDb else 0.0, h))
+    val move = Offset(
+        node.x.coerceIn(edgePad, (w - edgePad).coerceAtLeast(edgePad)),
+        (node.y + moveOffset).coerceIn(edgePad, (h - edgePad).coerceAtLeast(edgePad)),
+    )
+    val qEditable = !(f.type.hasSlope && Eq.slopeOf(f) == 6)
+    val q = if (!qEditable) {
+        null
+    } else {
+        val side = if (node.x <= w / 2f) 1f else -1f
+        val offset = qBase + qNorm(f.q).toFloat() * qTravel
+        Offset(
+            (node.x + side * offset).coerceIn(edgePad, (w - edgePad).coerceAtLeast(edgePad)),
+            node.y.coerceIn(edgePad, (h - edgePad).coerceAtLeast(edgePad)),
+        )
+    }
+    return FilterGeometry(node, move, q)
+}
+
+private const val EDGE_PAD_DP = 20f
+private const val MOVE_OFFSET_DP = 36f
+private const val Q_BASE_DP = 28f
+private const val Q_TRAVEL_DP = 64f
+private const val HANDLE_GRAB_DP = 22f
+private const val MOVE_HANDLE_RADIUS_DP = 10f
+private const val Q_HANDLE_W_DP = 28f
+private const val Q_HANDLE_H_DP = 16f
 
 /** What ear correction changes, on its own. Zoomed in, because these changes are small next to a whole sound. */
 @Composable
