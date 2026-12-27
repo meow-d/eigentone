@@ -125,7 +125,9 @@ fun CompressorSection(state: AppState) {
                         Repo.commit()
                     },
                     label = { Text(style.name) },
+                    border = null,
                     colors = FilterChipDefaults.filterChipColors(
+                        containerColor = Palette.SurfaceHigh,
                         selectedContainerColor = Palette.LitFill.copy(alpha = QUIET_TINT),
                         selectedLabelColor = Palette.LitBright,
                         labelColor = Palette.Text,

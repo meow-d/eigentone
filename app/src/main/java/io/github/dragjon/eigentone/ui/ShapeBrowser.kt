@@ -519,7 +519,9 @@ private fun FirstPage(
                     selected = false,
                     onClick = { onTrait(option) },
                     label = { Text(option.label, maxLines = 1) },
-                    colors = FilterChipDefaults.filterChipColors(labelColor = Palette.Text),
+                    border = null,
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = Palette.SurfaceHigh,labelColor = Palette.Text),
                 )
             }
         }

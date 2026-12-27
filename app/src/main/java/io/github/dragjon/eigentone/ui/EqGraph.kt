@@ -65,39 +65,32 @@ private fun dbAt(y: Float, height: Float) =
 @Composable
 fun EqGraph(
     filters: List<Filter>,
-    /** The full processing curve: the preset's filters plus tone dials and loudness. */
     curveFilters: List<Filter>,
-    /** The right ear's curve while each ear differs, when [curveFilters] is then the left ear's. */
     rightCurveFilters: List<Filter>? = null,
-    /** The preset as saved, drawn faintly behind the current sound while it's being edited. */
     ghostFilters: List<Filter>? = null,
-    /** Measured points to mark as on an audiogram: an X for the left ear and an O for the right. */
     earMarkers: EarCorrection? = null,
-    /** Read while drawing, so spectrum frames redraw the canvas without recomposing the screen. */
     spectrum: () -> FloatArray?,
     selectedId: Int?,
-    /** How chosen a filter looks, from 0 to 1, read only while drawing so it can follow a swipe between filters. */
     focus: (id: Int) -> Float = { if (it == selectedId) 1f else 0f },
     dimmed: Boolean,
     onSelect: (Int) -> Unit,
+    onDeselect: () -> Unit = {},
     onDrag: (id: Int, freq: Double, gainDb: Double) -> Unit,
     onDragEnd: () -> Unit,
     onDragQ: (id: Int, q: Double) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
     heightDp: Int = 260,
-    /** An animated height, read only while laying out, so a resize doesn't rebuild the graph every frame. */
     height: (() -> androidx.compose.ui.unit.Dp)? = null,
     rangeDb: Double = RANGE_DB,
-    /** When this changes, such as the preset, the curves glide to their new shape. */
     morphKey: Any? = null,
-    /** Room kept clear at the top left, such as for an info button over the graph, which the ear legend moves past. */
     legendInsetDp: Int = 0,
-    /** Another sound's curve to compare with, drawn dashed in plain text colour so it can't be taken for an ear. */
     overlay: List<Filter>? = null,
+    editingRoom: Boolean = false,
 ) {
     val currentFilters by rememberUpdatedState(filters)
     val currentSelected by rememberUpdatedState(selectedId)
     val dragQ by rememberUpdatedState(onDragQ)
+    val deselect by rememberUpdatedState(onDeselect)
     val editing = filters.firstOrNull { it.id == selectedId }
     val editingType = editing?.let { filterTypeLabel(it.type) }.orEmpty()
     val editingText = editing?.let { f ->
@@ -105,19 +98,24 @@ fun EqGraph(
             if (editingType.isNotEmpty()) add(editingType)
             add(formatGraphHz(f.freq))
             if (f.type.hasGain) add(signedDb(f.gainDb))
-            if (!(f.type.hasSlope && Eq.slopeOf(f) == 6)) add(String.format(Locale.US, "Q %.2f", f.q))
+            if (f.qEditable) add(String.format(Locale.US, "Q %.2f", f.q))
         }.joinToString("  ")
     }.orEmpty()
-    // Room for every label, as the default of 8 laid each one out again on every draw.
     val measurer = rememberTextMeasurer(cacheSize = 32)
     val labelStyle = ChartLabel.copy(color = Palette.TextDim)
-    val accent = when {
+    val leftColour = when {
         dimmed -> Palette.TextDim
         rightCurveFilters != null -> Palette.LeftEar
-        // The sound itself, in the second accent, so it stands out from the controls (user decision).
+        else -> Palette.Text
+    }
+    val curveColour = if (dimmed) Palette.TextDim else Palette.Text
+    val fillColour = when {
+        dimmed -> Palette.TextDim
+        rightCurveFilters != null -> Palette.LeftEar
         else -> Palette.Accent
     }
-    // Curves only change when filters do, so spectrum redraws don't recalculate them.
+    val selectedColour = if (dimmed) Palette.TextDim else Palette.Accent
+    val ghostColour = if (dimmed) Palette.TextDim.copy(alpha = 0.35f) else Palette.Accent.copy(alpha = 0.2f)
     val curve = remember(curveFilters) {
         DoubleArray(CURVE_POINTS + 1) { i -> Eq.curveDb(curveFilters, Eq.logFreq(i.toDouble() / CURVE_POINTS)) }
     }
@@ -129,9 +127,7 @@ fun EqGraph(
     val shownCurve = rememberMorphed(curve, morphKey)
     val shownRight = rememberMorphed(rightCurve ?: curve, morphKey)
     val rightColour = if (dimmed) Palette.TextDim else Palette.RightEar
-    // The curve's handles, in its accent, so they read as part of it (user decision).
     val nodeColour = if (dimmed) Palette.TextDim else Palette.Accent
-    // Some edits don't change the curve, such as the compressor, and then there's nothing to show.
     val ghost = remember(ghostFilters, curve, rightCurve) {
         ghostFilters?.let { saved ->
             DoubleArray(CURVE_POINTS + 1) { i -> Eq.curveDb(saved, Eq.logFreq(i.toDouble() / CURVE_POINTS)) }
@@ -145,7 +141,6 @@ fun EqGraph(
     val overlayCurve = remember(overlay) {
         overlay?.let { other -> DoubleArray(CURVE_POINTS + 1) { i -> Eq.curveDb(other, Eq.logFreq(i.toDouble() / CURVE_POINTS)) } }
     }
-    // Each filter's own curve, worked out the first time it's drawn.
     val ownCurves = remember(filters) { HashMap<Int, DoubleArray>() }
 
     androidx.compose.foundation.layout.Box(
@@ -159,31 +154,45 @@ fun EqGraph(
                     appText(R.string.ui_equaliser_curves_with_a_separate_curve)
                 }
             }
-            .pointerInput(Unit) {
+            .pointerInput(editingRoom, rangeDb) {
                 val touchRadius = 32.dp.toPx()
-                val edgePad = EDGE_PAD_DP.dp.toPx()
-                val moveOffset = MOVE_OFFSET_DP.dp.toPx()
-                val qBase = Q_BASE_DP.dp.toPx()
-                val qTravel = Q_TRAVEL_DP.dp.toPx()
                 val handleGrab = HANDLE_GRAB_DP.dp.toPx()
+                val edgeX = EDGE_PAD_X_DP.dp.toPx()
+                val edgeY = EDGE_PAD_Y_DP.dp.toPx()
                 awaitEachGesture {
                     val down = awaitFirstDown()
                     val w = size.width.toFloat()
                     val h = size.height.toFloat()
+                    val padX = if (editingRoom) PLOT_PAD_X_DP.dp.toPx() else 0f
+                    val padY = if (editingRoom) PLOT_PAD_Y_DP.dp.toPx() else 0f
+                    val plotW = (w - 2 * padX).coerceAtLeast(1f)
+                    val plotH = (h - 2 * padY).coerceAtLeast(1f)
+                    fun gx(freq: Double) = padX + xOf(freq, plotW)
+                    fun gy(db: Double) = padY + yOf(db, plotH, rangeDb)
+                    fun freqOf(x: Float) = freqAt((x - padX).coerceIn(0f, plotW), plotW)
+                    fun dbOf(y: Float) = (rangeDb - ((y - padY) / plotH).toDouble() * 2 * rangeDb).coerceIn(-Eq.MAX_GAIN, Eq.MAX_GAIN)
                     val selected = currentFilters.firstOrNull { it.id == currentSelected }
-                    val geom = selected?.let { filterGeometry(it, w, h, edgePad, moveOffset, qBase, qTravel) }
+                    val geom = selected?.let {
+                        filterGeometry(
+                            it, padX, padY, plotW, plotH, w, h, rangeDb,
+                            edgeX, edgeY, FREQ_HANDLE_OFFSET_DP.dp.toPx(), GAIN_HANDLE_OFFSET_DP.dp.toPx(),
+                            Q_BASE_DP.dp.toPx(), Q_TRAVEL_DP.dp.toPx(),
+                        )
+                    }
                     val onQ = geom?.q != null && (down.position - geom.q).getDistance() <= handleGrab
-                    val onMove = geom != null && (down.position - geom.move).getDistance() <= handleGrab
+                    val onGain = geom?.gain != null && (down.position - geom.gain).getDistance() <= handleGrab
+                    val onFreq = geom != null && (down.position - geom.freq).getDistance() <= handleGrab
                     if (selected != null && geom != null && onQ) {
                         down.consume()
                         var moved = false
                         val startQ = qNorm(selected.q)
+                        val travel = Q_TRAVEL_DP.dp.toPx()
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!moved && (change.position - down.position).getDistance() >= viewConfiguration.touchSlop) moved = true
                             if (moved && change.position != change.previousPosition) {
-                                val t = (startQ + (change.position.x - down.position.x) / qTravel).coerceIn(0.0, 1.0)
+                                val t = (startQ + (change.position.x - down.position.x) / travel).coerceIn(0.0, 1.0)
                                 dragQ(selected.id, qFromNorm(t))
                             }
                             change.consume()
@@ -192,25 +201,37 @@ fun EqGraph(
                         if (moved) onDragEnd()
                         return@awaitEachGesture
                     }
-                    if (selected != null && geom != null && onMove) {
+                    if (selected != null && geom != null && onGain) {
                         down.consume()
                         var moved = false
-                        val startLog = Eq.logPosition(selected.freq)
                         val startGain = selected.gainDb
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!moved && (change.position - down.position).getDistance() >= viewConfiguration.touchSlop) moved = true
                             if (moved && change.position != change.previousPosition) {
-                                val dx = change.position.x - down.position.x
                                 val dy = change.position.y - down.position.y
-                                val freq = Eq.logFreq((startLog + (dx / w).toDouble()).coerceIn(0.0, 1.0))
-                                val gain = if (selected.type.hasGain) {
-                                    (startGain - (dy / h).toDouble() * 2 * rangeDb).coerceIn(-Eq.MAX_GAIN, Eq.MAX_GAIN)
-                                } else {
-                                    startGain
-                                }
-                                onDrag(selected.id, freq, gain)
+                                val gain = (startGain - (dy / plotH).toDouble() * 2 * rangeDb).coerceIn(-Eq.MAX_GAIN, Eq.MAX_GAIN)
+                                onDrag(selected.id, selected.freq, gain)
+                            }
+                            change.consume()
+                            if (!change.pressed) break
+                        }
+                        if (moved) onDragEnd()
+                        return@awaitEachGesture
+                    }
+                    if (selected != null && geom != null && onFreq) {
+                        down.consume()
+                        var moved = false
+                        val startLog = Eq.logPosition(selected.freq)
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!moved && (change.position - down.position).getDistance() >= viewConfiguration.touchSlop) moved = true
+                            if (moved && change.position != change.previousPosition) {
+                                val dx = change.position.x - down.position.x
+                                val freq = Eq.logFreq((startLog + (dx / plotW).toDouble()).coerceIn(0.0, 1.0))
+                                onDrag(selected.id, freq, selected.gainDb)
                             }
                             change.consume()
                             if (!change.pressed) break
@@ -219,33 +240,34 @@ fun EqGraph(
                         return@awaitEachGesture
                     }
                     val distances = currentFilters.map { f ->
-                        val fx = xOf(f.freq, w)
-                        val fy = yOf(if (f.type.hasGain) f.gainDb else 0.0, h)
+                        val fx = gx(f.freq)
+                        val fy = gy(if (f.type.hasGain) f.gainDb else 0.0)
                         f to hypot(fx - down.position.x, fy - down.position.y)
                     }
-                    // A touch on the active knob's own dot takes it, even over another knob beneath. Its halo lets a
-                    // touch through to a knob nearer the touch, so a knob just under the halo can still be picked
-                    // (user decision, replacing the halo taking every touch).
                     val onActive = distances.firstOrNull { (f, d) -> f.id == currentSelected && d <= ACTIVE_GRAB_DP.dp.toPx() }
-                    val hit = (onActive ?: distances.filter { it.second <= touchRadius }.minByOrNull { it.second })
-                        ?.first
-                        ?: return@awaitEachGesture
-
+                    val hit = (onActive ?: distances.filter { it.second <= touchRadius }.minByOrNull { it.second })?.first
+                    if (hit == null) {
+                        var moved = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if ((change.position - down.position).getDistance() >= viewConfiguration.touchSlop) moved = true
+                            if (!change.pressed) break
+                        }
+                        if (!moved) deselect()
+                        return@awaitEachGesture
+                    }
                     down.consume()
                     onSelect(hit.id)
                     var moved = false
-                    // Where on the point the finger landed, so it moves by as much as the finger does. Without this a
-                    // touch beside a point threw it to the finger, and a tap to choose one could change the sound.
-                    val offX = xOf(hit.freq, w) - down.position.x
-                    val offY = yOf(if (hit.type.hasGain) hit.gainDb else 0.0, h) - down.position.y
+                    val offX = gx(hit.freq) - down.position.x
+                    val offY = gy(if (hit.type.hasGain) hit.gainDb else 0.0) - down.position.y
                     while (true) {
                         val event = awaitPointerEvent()
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        // Apply before checking for lift: on a slow frame the final move and the
-                        // lift arrive together, and skipping it would lose the end of the drag.
                         if (!moved && (change.position - down.position).getDistance() >= viewConfiguration.touchSlop) moved = true
                         if (moved && change.position != change.previousPosition) {
-                            onDrag(hit.id, freqAt(change.position.x + offX, w), dbAt(change.position.y + offY, h))
+                            onDrag(hit.id, freqOf(change.position.x + offX), dbOf(change.position.y + offY))
                         }
                         change.consume()
                         if (!change.pressed) break
@@ -254,28 +276,33 @@ fun EqGraph(
                 }
             },
     ) {
-        // On a layer of its own, so the spectrum moving doesn't redraw the grid, curves and labels over it, about 20
-        // times a second.
         Canvas(Modifier.matchParentSize().graphicsLayer {}) {
             val w = size.width
             val h = size.height
+            val padX = if (editingRoom) PLOT_PAD_X_DP.dp.toPx() else 0f
+            val padY = if (editingRoom) PLOT_PAD_Y_DP.dp.toPx() else 0f
+            val plotW = (w - 2 * padX).coerceAtLeast(1f)
+            val plotH = (h - 2 * padY).coerceAtLeast(1f)
             val bands = spectrum() ?: return@Canvas
-            val barWidth = w / bands.size
-            // Quiet grey, so the spectrum reads as one moving shape behind the curve rather than competing with it.
+            val barWidth = plotW / bands.size
             bands.forEachIndexed { i, level ->
                 if (level > 0f) {
-                    val barHeight = level * h
+                    val barHeight = level * plotH
                     drawRect(
                         Palette.TextDim.copy(alpha = 0.22f),
-                        topLeft = Offset(i * barWidth, h - barHeight),
+                        topLeft = Offset(padX + i * barWidth, padY + plotH - barHeight),
                         size = Size(barWidth * 0.8f, barHeight),
                     )
                 }
             }
         }
-        // The chosen filter's own curve, and the points further down, have layers of their own too, so a swipe between
-        // filters redraws only those.
         Canvas(Modifier.matchParentSize().graphicsLayer {}) {
+            val w = size.width
+            val h = size.height
+            val padX = if (editingRoom) PLOT_PAD_X_DP.dp.toPx() else 0f
+            val padY = if (editingRoom) PLOT_PAD_Y_DP.dp.toPx() else 0f
+            val plotW = (w - 2 * padX).coerceAtLeast(1f)
+            val plotH = (h - 2 * padY).coerceAtLeast(1f)
             filters.forEach { f ->
                 val shown = if (f.enabled) focus(f.id) else 0f
                 if (shown <= 0f) return@forEach
@@ -284,219 +311,226 @@ fun EqGraph(
                 }
                 val single = Path()
                 points.forEachIndexed { i, db ->
-                    val x = size.width * i / CURVE_POINTS
-                    val y = yOf(db, size.height)
+                    val x = padX + plotW * i / CURVE_POINTS
+                    val y = padY + yOf(db, plotH, rangeDb)
                     if (i == 0) single.moveTo(x, y) else single.lineTo(x, y)
                 }
-                drawPath(single, Palette.TextDim, alpha = shown, style = Stroke(width = 1.5.dp.toPx()))
+                drawPath(single, selectedColour, alpha = shown, style = Stroke(width = 1.25.dp.toPx()))
             }
         }
         Canvas(Modifier.matchParentSize().graphicsLayer {}) {
-        val w = size.width
-        val h = size.height
-
-        GRID_FREQS.forEach { freq ->
-            val x = xOf(freq.toDouble(), w)
-            val major = freq in MAJOR_FREQS
-            drawLine(if (major) Palette.Track else Palette.Line, Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
-        }
-        val gridDb = GRID_DB.filter { kotlin.math.abs(it) < rangeDb }
-        gridDb.forEach { db ->
-            val y = yOf(db.toDouble(), h, rangeDb)
-            drawLine(
-                if (db == 0) Palette.Outline else Palette.Line,
-                Offset(0f, y), Offset(w, y), strokeWidth = 1f,
-            )
-        }
-
-        val zeroY = yOf(0.0, h, rangeDb)
-        val curvePath = Path()
-        val fill = Path().apply { moveTo(0f, zeroY) }
-        shownCurve.forEachIndexed { i, db ->
-            val x = w * i / CURVE_POINTS
-            val y = yOf(db, h, rangeDb)
-            if (i == 0) curvePath.moveTo(x, y) else curvePath.lineTo(x, y)
-            fill.lineTo(x, y)
-        }
-        fill.lineTo(w, zeroY)
-        fill.close()
-
-        ghost?.let { points ->
-            val saved = Path()
-            points.forEachIndexed { i, db ->
-                val x = w * i / CURVE_POINTS
-                val y = yOf(db, h, rangeDb)
-                if (i == 0) saved.moveTo(x, y) else saved.lineTo(x, y)
+            val w = size.width
+            val h = size.height
+            val padX = if (editingRoom) PLOT_PAD_X_DP.dp.toPx() else 0f
+            val padY = if (editingRoom) PLOT_PAD_Y_DP.dp.toPx() else 0f
+            val plotW = (w - 2 * padX).coerceAtLeast(1f)
+            val plotH = (h - 2 * padY).coerceAtLeast(1f)
+            fun gx(freq: Double) = padX + xOf(freq, plotW)
+            fun gy(db: Double) = padY + yOf(db, plotH, rangeDb)
+            val plotRight = padX + plotW
+            val plotBottom = padY + plotH
+            GRID_FREQS.forEach { freq ->
+                val x = gx(freq.toDouble())
+                drawLine(Palette.Line, Offset(x, padY), Offset(x, plotBottom), strokeWidth = 1f)
             }
-            drawPath(saved, Palette.Outline, style = Stroke(width = 1.5.dp.toPx()))
-        }
-
-        // An even, see-through fill between the curve and 0 dB (user decision), so how much the EQ changes
-        // reads at a glance while the spectrum shows through. Left out when the ears differ, to keep their colours apart.
-        if (rightCurve == null) drawPath(fill, accent.copy(alpha = FILL_EVEN_ALPHA))
-        overlayCurve?.let { points ->
-            val other = Path()
-            points.forEachIndexed { i, db ->
-                val x = w * i / CURVE_POINTS
-                val y = yOf(db, h, rangeDb)
-                if (i == 0) other.moveTo(x, y) else other.lineTo(x, y)
+            val gridDb = GRID_DB.filter { kotlin.math.abs(it) < rangeDb }
+            gridDb.forEach { db ->
+                val y = gy(db.toDouble())
+                drawLine(
+                    if (db == 0) Palette.Track.copy(alpha = 0.35f) else Palette.Line,
+                    Offset(padX, y), Offset(plotRight, y), strokeWidth = if (db == 0) 1.5f else 1f,
+                )
             }
-            val dash = 5.dp.toPx()
-            drawPath(other, Palette.Text, style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash * 0.7f))))
-        }
-        drawPath(curvePath, accent, style = Stroke(width = 2.dp.toPx()))
-
-        if (rightCurve != null) shownRight.let { points ->
-            val right = Path()
-            points.forEachIndexed { i, db ->
-                val x = w * i / CURVE_POINTS
-                val y = yOf(db, h, rangeDb)
-                if (i == 0) right.moveTo(x, y) else right.lineTo(x, y)
+            val zeroY = gy(0.0)
+            val curvePath = Path()
+            val fill = Path().apply { moveTo(padX, zeroY) }
+            shownCurve.forEachIndexed { i, db ->
+                val x = padX + plotW * i / CURVE_POINTS
+                val y = gy(db)
+                if (i == 0) curvePath.moveTo(x, y) else curvePath.lineTo(x, y)
+                fill.lineTo(x, y)
             }
-            val dash = 6.dp.toPx()
-            drawPath(
-                right,
-                rightColour,
-                style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash))),
-            )
-        }
-
-        earMarkers?.let { ears ->
-            val mark = 5.dp.toPx()
-            val stroke = 2.dp.toPx()
-            ears.left.forEach { point ->
-                val c = Offset(xOf(point.hz, w), yOf(point.db, h, rangeDb))
-                drawLine(Palette.LeftEar, Offset(c.x - mark, c.y - mark), Offset(c.x + mark, c.y + mark), stroke)
-                drawLine(Palette.LeftEar, Offset(c.x - mark, c.y + mark), Offset(c.x + mark, c.y - mark), stroke)
+            fill.lineTo(plotRight, zeroY)
+            fill.close()
+            ghost?.let { points ->
+                val saved = Path()
+                points.forEachIndexed { i, db ->
+                    val x = padX + plotW * i / CURVE_POINTS
+                    val y = gy(db)
+                    if (i == 0) saved.moveTo(x, y) else saved.lineTo(x, y)
+                }
+                drawPath(saved, ghostColour, style = Stroke(width = 1.5.dp.toPx()))
             }
-            ears.right.forEach { point ->
-                drawCircle(Palette.RightEar, mark, Offset(xOf(point.hz, w), yOf(point.db, h, rangeDb)), style = Stroke(stroke))
+            if (rightCurve == null) drawPath(fill, fillColour.copy(alpha = FILL_EVEN_ALPHA))
+            overlayCurve?.let { points ->
+                val other = Path()
+                points.forEachIndexed { i, db ->
+                    val x = padX + plotW * i / CURVE_POINTS
+                    val y = gy(db)
+                    if (i == 0) other.moveTo(x, y) else other.lineTo(x, y)
+                }
+                val dash = 5.dp.toPx()
+                drawPath(other, Palette.Text, style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash * 0.7f))))
             }
-        }
-
-        // Labels go over the curve on a backing, so the curve can never make them unreadable.
-        fun label(text: String, x: Float, y: Float, style: TextStyle = labelStyle) {
-            val measured = measurer.measure(text, style)
-            val pad = 3.dp.toPx()
-            val left = x.coerceIn(0f, w - measured.size.width - pad * 2)
-            val top = y.coerceIn(0f, h - measured.size.height - pad)
-            drawRoundRect(
-                Palette.Surface.copy(alpha = 0.85f),
-                topLeft = Offset(left, top),
-                size = Size(measured.size.width + pad * 2, measured.size.height + pad),
-                cornerRadius = CornerRadius(pad),
-            )
-            drawText(measured, topLeft = Offset(left + pad, top + pad / 2))
-        }
-        LABEL_FREQS.forEach { freq ->
-            label(if (freq >= 1000) "${freq / 1000} kHz" else "$freq Hz", xOf(freq.toDouble(), w) + 2f, h)
-        }
-        gridDb.filter { it != 0 }.forEach { db ->
-            label(if (db > 0) "+$db" else "$db", 4f, yOf(db.toDouble(), h, rangeDb) + 2f)
-        }
-        if (ghost != null) label(appText(R.string.ui_saved_2), w * 0.42f, 4f)
-        if (rightCurve != null) {
-            val rightStyle = labelStyle.copy(color = rightColour)
-            val rightLabel = measurer.measure(appText(R.string.ui_right_ear), rightStyle).size.width + 8.dp.toPx()
-            val mark = 4.dp.toPx()
-            val stroke = 1.5.dp.toPx()
-            val markY = 12.dp.toPx()
-            val inset = legendInsetDp.dp.toPx()
-            val leftX = 10.dp.toPx() + inset
-            drawLine(accent, Offset(leftX - mark, markY - mark), Offset(leftX + mark, markY + mark), stroke)
-            drawLine(accent, Offset(leftX - mark, markY + mark), Offset(leftX + mark, markY - mark), stroke)
-            label(appText(R.string.ui_left_ear), 18.dp.toPx() + inset, 4f, labelStyle.copy(color = accent))
-            label(appText(R.string.ui_right_ear), w - rightLabel - 18.dp.toPx(), 4f, rightStyle)
-            drawCircle(rightColour, mark, Offset(w - 10.dp.toPx(), markY), style = Stroke(stroke))
-        }
-
-        }
-        Canvas(Modifier.matchParentSize().graphicsLayer {}) {
-        val w = size.width
-        val h = size.height
-        val geom = editing?.let {
-            filterGeometry(
-                it, w, h, EDGE_PAD_DP.dp.toPx(), MOVE_OFFSET_DP.dp.toPx(),
-                Q_BASE_DP.dp.toPx(), Q_TRAVEL_DP.dp.toPx(),
-            )
-        }
-        if (editing != null && geom != null) {
-            val stem = Palette.Accent.copy(alpha = if (editing.enabled) 0.55f else 0.3f)
-            drawLine(stem, geom.node, geom.move, strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
-            geom.q?.let { drawLine(stem, geom.node, it, strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round) }
-        }
-        // The active knob last, so it's always on top of the others, the curve and the labels (user decision).
-        filters.map { it to focus(it.id) }.sortedBy { it.second }.forEach { (f, shown) ->
-            val center = Offset(xOf(f.freq, w), yOf(if (f.type.hasGain) f.gainDb else 0.0, h))
-            val radius = (6 + 3 * shown).dp.toPx()
-            when {
-                !f.enabled -> drawCircle(Palette.TextDim, radius, center, style = Stroke(1.5.dp.toPx()))
-                // Fills in, and grows its halo, as it becomes the active one.
-                else -> {
-                    if (shown > 0f) drawCircle(nodeColour.copy(alpha = 0.25f * shown), radius * 2f, center)
-                    if (shown < 1f) {
-                        drawCircle(Palette.Background, radius, center)
-                        drawCircle(nodeColour, radius, center, style = Stroke(2.dp.toPx()))
-                    }
-                    if (shown > 0f) drawCircle(nodeColour.copy(alpha = shown), radius, center)
+            drawPath(curvePath, curveColour, style = Stroke(width = 2.5.dp.toPx()))
+            if (rightCurve != null) shownRight.let { points ->
+                val right = Path()
+                points.forEachIndexed { i, db ->
+                    val x = padX + plotW * i / CURVE_POINTS
+                    val y = gy(db)
+                    if (i == 0) right.moveTo(x, y) else right.lineTo(x, y)
+                }
+                val dash = 6.dp.toPx()
+                drawPath(right, rightColour, style = Stroke(width = 2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(dash, dash))))
+            }
+            earMarkers?.let { ears ->
+                val mark = 5.dp.toPx()
+                val stroke = 2.dp.toPx()
+                ears.left.forEach { point ->
+                    val c = Offset(gx(point.hz), gy(point.db))
+                    drawLine(Palette.LeftEar, Offset(c.x - mark, c.y - mark), Offset(c.x + mark, c.y + mark), stroke)
+                    drawLine(Palette.LeftEar, Offset(c.x - mark, c.y + mark), Offset(c.x + mark, c.y - mark), stroke)
+                }
+                ears.right.forEach { point ->
+                    drawCircle(Palette.RightEar, mark, Offset(gx(point.hz), gy(point.db)), style = Stroke(stroke))
                 }
             }
-            // A filter on one channel only says which, beside its node.
-            if (f.channel != io.github.dragjon.eigentone.dsp.FilterChannel.BOTH) {
-                val side = measurer.measure(
-                    appText(if (f.channel == io.github.dragjon.eigentone.dsp.FilterChannel.LEFT) R.string.ui_channel_left_short else R.string.ui_channel_right_short),
-                    labelStyle.copy(color = nodeColour),
-                )
-                drawText(side, topLeft = Offset(center.x + radius + 2.dp.toPx(), center.y - radius - side.size.height / 2))
-            }
-        }
-        if (editing != null && geom != null) {
-            val handleColour = if (editing.enabled) Palette.Accent else Palette.Accent.copy(alpha = 0.6f)
-            val ink = Palette.OnAccent
-            val moveRadius = MOVE_HANDLE_RADIUS_DP.dp.toPx()
-            drawCircle(handleColour, moveRadius, geom.move)
-            val dot = 1.3.dp.toPx()
-            val dotOff = 2.7.dp.toPx()
-            for (dx in listOf(-dotOff, dotOff)) {
-                for (dy in listOf(-dotOff, dotOff)) drawCircle(ink, dot, geom.move + Offset(dx, dy))
-            }
-            geom.q?.let { q ->
-                val qw = Q_HANDLE_W_DP.dp.toPx()
-                val qh = Q_HANDLE_H_DP.dp.toPx()
+            fun label(text: String, x: Float, y: Float, style: TextStyle = labelStyle) {
+                val measured = measurer.measure(text, style)
+                val pad = 3.dp.toPx()
+                val left = x.coerceIn(padX, (plotRight - measured.size.width - pad * 2).coerceAtLeast(padX))
+                val top = y.coerceIn(padY, (plotBottom - measured.size.height - pad).coerceAtLeast(padY))
                 drawRoundRect(
-                    handleColour,
-                    topLeft = Offset(q.x - qw / 2, q.y - qh / 2),
-                    size = Size(qw, qh),
-                    cornerRadius = CornerRadius(qh / 2),
+                    Palette.Surface.copy(alpha = 0.85f),
+                    topLeft = Offset(left, top),
+                    size = Size(measured.size.width + pad * 2, measured.size.height + pad),
+                    cornerRadius = CornerRadius(pad),
                 )
-                val aw = 4.5.dp.toPx()
-                val ah = 3.dp.toPx()
-                val stroke = 1.5.dp.toPx()
-                drawLine(ink, Offset(q.x - aw, q.y), Offset(q.x + aw, q.y), strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(ink, Offset(q.x - aw, q.y), Offset(q.x - aw + 3.dp.toPx(), q.y - ah), strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(ink, Offset(q.x - aw, q.y), Offset(q.x - aw + 3.dp.toPx(), q.y + ah), strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(ink, Offset(q.x + aw, q.y), Offset(q.x + aw - 3.dp.toPx(), q.y - ah), strokeWidth = stroke, cap = StrokeCap.Round)
-                drawLine(ink, Offset(q.x + aw, q.y), Offset(q.x + aw - 3.dp.toPx(), q.y + ah), strokeWidth = stroke, cap = StrokeCap.Round)
+                drawText(measured, topLeft = Offset(left + pad, top + pad / 2))
             }
-            if (editingText.isNotEmpty()) {
-                val style = Readout.copy(fontSize = 11.sp, lineHeight = 14.sp, color = Palette.Text)
-                val measured = measurer.measure(editingText, style)
-                val padH = 6.dp.toPx()
-                val padV = 4.dp.toPx()
-                val chipW = measured.size.width + padH * 2
-                val chipH = measured.size.height + padV * 2
-                val margin = 3.dp.toPx()
-                val gap = 8.dp.toPx()
-                val left = (geom.node.x - chipW / 2).coerceIn(margin, (w - chipW - margin).coerceAtLeast(margin))
-                val wanted = if (geom.node.y - chipH - gap >= margin) geom.node.y - chipH - gap else geom.move.y + MOVE_HANDLE_RADIUS_DP.dp.toPx() + gap
-                val top = wanted.coerceIn(margin, (h - chipH - margin).coerceAtLeast(margin))
-                drawText(measured, topLeft = Offset(left + padH, top + padV))
+            LABEL_FREQS.forEach { freq ->
+                label(if (freq >= 1000) (freq / 1000).toString() + " kHz" else freq.toString() + " Hz", gx(freq.toDouble()) + 2f, plotBottom)
+            }
+            gridDb.filter { it != 0 }.forEach { db ->
+                label(if (db > 0) "+$db" else "$db", padX + 4f, gy(db.toDouble()) + 2f)
+            }
+            if (ghost != null) label(appText(R.string.ui_saved_2), padX + plotW * 0.42f, padY)
+            if (rightCurve != null) {
+                val rightStyle = labelStyle.copy(color = rightColour)
+                val rightLabel = measurer.measure(appText(R.string.ui_right_ear), rightStyle).size.width + 8.dp.toPx()
+                val mark = 4.dp.toPx()
+                val stroke = 1.5.dp.toPx()
+                val markY = padY + 12.dp.toPx()
+                val inset = legendInsetDp.dp.toPx()
+                val leftX = padX + 10.dp.toPx() + inset
+                drawLine(leftColour, Offset(leftX - mark, markY - mark), Offset(leftX + mark, markY + mark), stroke)
+                drawLine(leftColour, Offset(leftX - mark, markY + mark), Offset(leftX + mark, markY - mark), stroke)
+                label(appText(R.string.ui_left_ear), padX + 18.dp.toPx() + inset, padY, labelStyle.copy(color = leftColour))
+                label(appText(R.string.ui_right_ear), plotRight - rightLabel - 18.dp.toPx(), padY, rightStyle)
+                drawCircle(rightColour, mark, Offset(plotRight - 10.dp.toPx(), markY), style = Stroke(stroke))
             }
         }
+        Canvas(Modifier.matchParentSize().graphicsLayer {}) {
+            val w = size.width
+            val h = size.height
+            val padX = if (editingRoom) PLOT_PAD_X_DP.dp.toPx() else 0f
+            val padY = if (editingRoom) PLOT_PAD_Y_DP.dp.toPx() else 0f
+            val plotW = (w - 2 * padX).coerceAtLeast(1f)
+            val plotH = (h - 2 * padY).coerceAtLeast(1f)
+            val geom = editing?.let {
+                filterGeometry(
+                    it, padX, padY, plotW, plotH, w, h, rangeDb,
+                    EDGE_PAD_X_DP.dp.toPx(), EDGE_PAD_Y_DP.dp.toPx(),
+                    FREQ_HANDLE_OFFSET_DP.dp.toPx(), GAIN_HANDLE_OFFSET_DP.dp.toPx(),
+                    Q_BASE_DP.dp.toPx(), Q_TRAVEL_DP.dp.toPx(),
+                )
+            }
+            if (editing != null && geom != null) {
+                val stem = Palette.Accent.copy(alpha = if (editing.enabled) 0.5f else 0.28f)
+                drawLine(stem, geom.node, geom.freq, strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                geom.gain?.let { drawLine(stem, geom.node, it, strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round) }
+                geom.q?.let { drawLine(stem, geom.node, it, strokeWidth = 1.5.dp.toPx(), cap = StrokeCap.Round) }
+            }
+            filters.map { it to focus(it.id) }.sortedBy { it.second }.forEach { (f, shown) ->
+                val center = Offset(padX + xOf(f.freq, plotW), padY + yOf(if (f.type.hasGain) f.gainDb else 0.0, plotH, rangeDb))
+                val radius = (6 + 3 * shown).dp.toPx()
+                when {
+                    !f.enabled -> drawCircle(Palette.TextDim, radius, center, style = Stroke(1.5.dp.toPx()))
+                    else -> {
+                        if (shown > 0f) drawCircle(nodeColour.copy(alpha = 0.25f * shown), radius * 2f, center)
+                        if (shown < 1f) {
+                            drawCircle(Palette.Surface, radius, center)
+                            drawCircle(nodeColour, radius, center, style = Stroke(2.dp.toPx()))
+                        }
+                        if (shown > 0f) drawCircle(nodeColour.copy(alpha = shown), radius, center)
+                    }
+                }
+                if (f.channel != io.github.dragjon.eigentone.dsp.FilterChannel.BOTH) {
+                    val side = measurer.measure(
+                        appText(if (f.channel == io.github.dragjon.eigentone.dsp.FilterChannel.LEFT) R.string.ui_channel_left_short else R.string.ui_channel_right_short),
+                        labelStyle.copy(color = nodeColour),
+                    )
+                    drawText(side, topLeft = Offset(center.x + radius + 2.dp.toPx(), center.y - radius - side.size.height / 2))
+                }
+            }
+            if (editing != null && geom != null) {
+                val handleColour = if (editing.enabled) Palette.Accent else Palette.Accent.copy(alpha = 0.6f)
+                val ink = Palette.OnAccent
+                fun horizontalPill(center: Offset) {
+                    val pw = FREQ_HANDLE_W_DP.dp.toPx()
+                    val ph = FREQ_HANDLE_H_DP.dp.toPx()
+                    drawRoundRect(handleColour, Offset(center.x - pw / 2, center.y - ph / 2), Size(pw, ph), CornerRadius(ph / 2))
+                    val aw = 4.5.dp.toPx()
+                    val ah = 3.dp.toPx()
+                    val stroke = 1.5.dp.toPx()
+                    drawLine(ink, Offset(center.x - aw, center.y), Offset(center.x + aw, center.y), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(ink, Offset(center.x - aw, center.y), Offset(center.x - aw + 3.dp.toPx(), center.y - ah), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(ink, Offset(center.x - aw, center.y), Offset(center.x - aw + 3.dp.toPx(), center.y + ah), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(ink, Offset(center.x + aw, center.y), Offset(center.x + aw - 3.dp.toPx(), center.y - ah), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(ink, Offset(center.x + aw, center.y), Offset(center.x + aw - 3.dp.toPx(), center.y + ah), strokeWidth = stroke, cap = StrokeCap.Round)
+                }
+                fun verticalPill(center: Offset) {
+                    val pw = GAIN_HANDLE_W_DP.dp.toPx()
+                    val ph = GAIN_HANDLE_H_DP.dp.toPx()
+                    drawRoundRect(handleColour, Offset(center.x - pw / 2, center.y - ph / 2), Size(pw, ph), CornerRadius(pw / 2))
+                    val aw = 4.5.dp.toPx()
+                    val ah = 3.dp.toPx()
+                    val stroke = 1.5.dp.toPx()
+                    drawLine(ink, Offset(center.x, center.y - aw), Offset(center.x, center.y + aw), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(ink, Offset(center.x, center.y - aw), Offset(center.x - ah, center.y - aw + 3.dp.toPx()), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(ink, Offset(center.x, center.y - aw), Offset(center.x + ah, center.y - aw + 3.dp.toPx()), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(ink, Offset(center.x, center.y + aw), Offset(center.x - ah, center.y + aw - 3.dp.toPx()), strokeWidth = stroke, cap = StrokeCap.Round)
+                    drawLine(ink, Offset(center.x, center.y + aw), Offset(center.x + ah, center.y + aw - 3.dp.toPx()), strokeWidth = stroke, cap = StrokeCap.Round)
+                }
+                horizontalPill(geom.freq)
+                geom.gain?.let { verticalPill(it) }
+                geom.q?.let { q ->
+                    val qw = Q_HANDLE_W_DP.dp.toPx()
+                    val qh = Q_HANDLE_H_DP.dp.toPx()
+                    drawRoundRect(handleColour, Offset(q.x - qw / 2, q.y - qh / 2), Size(qw, qh), CornerRadius(qh / 2))
+                    val qText = measurer.measure("Q", Readout.copy(fontSize = 9.sp, lineHeight = 12.sp, color = ink))
+                    drawText(qText, topLeft = Offset(q.x - qText.size.width / 2f, q.y - qText.size.height / 2f))
+                }
+                if (editingText.isNotEmpty()) {
+                    val style = Readout.copy(fontSize = 11.sp, lineHeight = 14.sp, color = Palette.Text)
+                    val measured = measurer.measure(editingText, style)
+                    val padH = 6.dp.toPx()
+                    val padV = 4.dp.toPx()
+                    val chipW = measured.size.width + padH * 2
+                    val chipH = measured.size.height + padV * 2
+                    val margin = 3.dp.toPx()
+                    val gap = 6.dp.toPx()
+                    val left = (geom.node.x - chipW / 2).coerceIn(margin, (w - chipW - margin).coerceAtLeast(margin))
+                    val above = (geom.gain ?: geom.node).y - (if (geom.gain != null) GAIN_HANDLE_H_DP.dp.toPx() / 2 else 0f) - gap - chipH
+                    val below = geom.freq.y + FREQ_HANDLE_H_DP.dp.toPx() / 2 + gap
+                    val wanted = if (above >= margin) above else below
+                    val top = wanted.coerceIn(margin, (h - chipH - margin).coerceAtLeast(margin))
+                    drawText(measured, topLeft = Offset(left + padH, top + padV))
+                }
+            }
         }
     }
 }
-
 
 @Composable
 private fun filterTypeLabel(type: io.github.dragjon.eigentone.dsp.FilterType): String = stringResource(
@@ -521,43 +555,74 @@ private fun qNorm(q: Double): Double =
 
 private fun qFromNorm(t: Double): Double = Eq.MIN_Q * (Eq.MAX_Q / Eq.MIN_Q).pow(t)
 
-private data class FilterGeometry(val node: Offset, val move: Offset, val q: Offset?)
+private val Filter.qEditable: Boolean get() = !(type.hasSlope && Eq.slopeOf(this) == 6)
+
+private data class FilterGeometry(
+    val node: Offset,
+    val freq: Offset,
+    val gain: Offset?,
+    val q: Offset?,
+)
 
 private fun filterGeometry(
     f: Filter,
-    w: Float,
-    h: Float,
-    edgePad: Float,
-    moveOffset: Float,
+    plotLeft: Float,
+    plotTop: Float,
+    plotW: Float,
+    plotH: Float,
+    canvasW: Float,
+    canvasH: Float,
+    rangeDb: Double,
+    edgeX: Float,
+    edgeY: Float,
+    freqOffset: Float,
+    gainOffset: Float,
     qBase: Float,
     qTravel: Float,
 ): FilterGeometry {
-    val node = Offset(xOf(f.freq, w), yOf(if (f.type.hasGain) f.gainDb else 0.0, h))
-    val move = Offset(
-        node.x.coerceIn(edgePad, (w - edgePad).coerceAtLeast(edgePad)),
-        (node.y + moveOffset).coerceIn(edgePad, (h - edgePad).coerceAtLeast(edgePad)),
+    val node = Offset(
+        plotLeft + xOf(f.freq, plotW),
+        plotTop + yOf(if (f.type.hasGain) f.gainDb else 0.0, plotH, rangeDb),
     )
-    val qEditable = !(f.type.hasSlope && Eq.slopeOf(f) == 6)
-    val q = if (!qEditable) {
+    val freq = Offset(
+        node.x.coerceIn(edgeX, (canvasW - edgeX).coerceAtLeast(edgeX)),
+        (node.y + freqOffset).coerceIn(edgeY, (canvasH - edgeY).coerceAtLeast(edgeY)),
+    )
+    val gain = if (f.type.hasGain) {
+        Offset(
+            node.x.coerceIn(edgeX, (canvasW - edgeX).coerceAtLeast(edgeX)),
+            (node.y - gainOffset).coerceIn(edgeY, (canvasH - edgeY).coerceAtLeast(edgeY)),
+        )
+    } else {
+        null
+    }
+    val q = if (!f.qEditable) {
         null
     } else {
-        val side = if (node.x <= w / 2f) 1f else -1f
+        val side = if (node.x <= canvasW / 2f) 1f else -1f
         val offset = qBase + qNorm(f.q).toFloat() * qTravel
         Offset(
-            (node.x + side * offset).coerceIn(edgePad, (w - edgePad).coerceAtLeast(edgePad)),
-            node.y.coerceIn(edgePad, (h - edgePad).coerceAtLeast(edgePad)),
+            (node.x + side * offset).coerceIn(edgeX, (canvasW - edgeX).coerceAtLeast(edgeX)),
+            node.y.coerceIn(edgeY, (canvasH - edgeY).coerceAtLeast(edgeY)),
         )
     }
-    return FilterGeometry(node, move, q)
+    return FilterGeometry(node, freq, gain, q)
 }
 
-private const val EDGE_PAD_DP = 20f
-private const val MOVE_OFFSET_DP = 36f
-private const val Q_BASE_DP = 28f
-private const val Q_TRAVEL_DP = 64f
-private const val HANDLE_GRAB_DP = 22f
-private const val MOVE_HANDLE_RADIUS_DP = 10f
-private const val Q_HANDLE_W_DP = 28f
+private const val PLOT_PAD_X_DP = 14f
+private const val PLOT_PAD_Y_DP = 52f
+private const val EDGE_PAD_X_DP = 14f
+private const val EDGE_PAD_Y_DP = 14f
+private const val FREQ_HANDLE_OFFSET_DP = 46f
+private const val GAIN_HANDLE_OFFSET_DP = 46f
+private const val Q_BASE_DP = 30f
+private const val Q_TRAVEL_DP = 56f
+private const val HANDLE_GRAB_DP = 24f
+private const val FREQ_HANDLE_W_DP = 28f
+private const val FREQ_HANDLE_H_DP = 16f
+private const val GAIN_HANDLE_W_DP = 16f
+private const val GAIN_HANDLE_H_DP = 28f
+private const val Q_HANDLE_W_DP = 24f
 private const val Q_HANDLE_H_DP = 16f
 
 /** What ear correction changes, on its own. Zoomed in, because these changes are small next to a whole sound. */
