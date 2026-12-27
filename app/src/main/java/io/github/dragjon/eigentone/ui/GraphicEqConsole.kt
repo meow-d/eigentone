@@ -403,9 +403,8 @@ fun GraphicEqConsole(tone: Tone, presetId: String, onBrowseShapes: () -> Unit, o
                             Repo.commit()
                         },
                         label = { Text(shape.name, maxLines = 1) },
-                        border = null,
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Palette.SurfaceHigh,
+                        border = chipBorder(),
+                        colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = Palette.LitFill.copy(alpha = QUIET_TINT),
                             selectedLabelColor = Palette.LitBright,
                             labelColor = Palette.Text,

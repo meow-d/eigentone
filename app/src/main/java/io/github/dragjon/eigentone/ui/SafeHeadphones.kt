@@ -126,9 +126,8 @@ private fun VoltChip(label: String, selected: Boolean, onClick: () -> Unit) {
         selected = selected,
         onClick = onClick,
         label = { Text(label, maxLines = 1) },
-        border = null,
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Palette.SurfaceHigh,
+        border = chipBorder(),
+        colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = Palette.LitFill.copy(alpha = QUIET_TINT),
             selectedLabelColor = Palette.LitBright,
             labelColor = Palette.Text,

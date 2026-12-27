@@ -187,12 +187,13 @@ fun EqGraph(
                         var moved = false
                         val startQ = qNorm(selected.q)
                         val travel = Q_TRAVEL_DP.dp.toPx()
+                        val qSide = if (geom.node.x <= w / 2f) 1f else -1f
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!moved && (change.position - down.position).getDistance() >= viewConfiguration.touchSlop) moved = true
                             if (moved && change.position != change.previousPosition) {
-                                val t = (startQ + (change.position.x - down.position.x) / travel).coerceIn(0.0, 1.0)
+                                val t = (startQ + (change.position.x - down.position.x) * qSide / travel).coerceIn(0.0, 1.0)
                                 dragQ(selected.id, qFromNorm(t))
                             }
                             change.consume()
@@ -331,14 +332,14 @@ fun EqGraph(
             val plotBottom = padY + plotH
             GRID_FREQS.forEach { freq ->
                 val x = gx(freq.toDouble())
-                drawLine(Palette.Line, Offset(x, padY), Offset(x, plotBottom), strokeWidth = 1f)
+                drawLine(if (freq in MAJOR_FREQS) Palette.Track else Palette.Line, Offset(x, padY), Offset(x, plotBottom), strokeWidth = 1f)
             }
             val gridDb = GRID_DB.filter { kotlin.math.abs(it) < rangeDb }
             gridDb.forEach { db ->
                 val y = gy(db.toDouble())
                 drawLine(
-                    if (db == 0) Palette.Track.copy(alpha = 0.35f) else Palette.Line,
-                    Offset(padX, y), Offset(plotRight, y), strokeWidth = if (db == 0) 1.5f else 1f,
+                    if (db == 0) Palette.Outline else Palette.Line,
+                    Offset(padX, y), Offset(plotRight, y), strokeWidth = 1f,
                 )
             }
             val zeroY = gy(0.0)

@@ -41,6 +41,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -173,6 +174,17 @@ fun SlidingToggle(
         }
     }
 }
+
+/** Chips keep their outline, using the quiet hairline rather than Material's stronger control outline. */
+@Composable
+fun chipBorder(): BorderStroke = FilterChipDefaults.filterChipBorder(
+    enabled = true,
+    selected = false,
+    borderColor = Palette.Line,
+    disabledBorderColor = Palette.Line,
+    selectedBorderColor = Palette.Line,
+    disabledSelectedBorderColor = Palette.Line,
+)
 
 /** Keys, segments and pressed rows: soft and nearly pill-shaped, as in Material You (user decision). */
 val KeyShape = Corner.large

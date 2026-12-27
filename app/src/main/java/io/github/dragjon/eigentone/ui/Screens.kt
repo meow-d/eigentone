@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.drawWithContent
@@ -64,7 +65,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.layout.padding
@@ -523,6 +523,7 @@ private fun AppScreen(
     onSetEnabled: (Boolean) -> Unit,
     open: OverlayOpeners,
 ) {
+    val focusManager = LocalFocusManager.current
 
     // The tour runs on the Equaliser tab, scrolled so the control it points at is in view.
     val tourStop = Tour.stop
@@ -879,7 +880,7 @@ private fun AppScreen(
                                             scaleY = 1f
                                         }
                                     }
-                                    .imePadding()
+                                    .pointerInput(Unit) { detectTapGestures { focusManager.clearFocus() } }
                                     .verticalScroll(scrolls.getValue(t)),
                                 contentAlignment = Alignment.TopCenter,
                             ) {
@@ -1313,6 +1314,7 @@ private fun EqTab(state: AppState) {
     var selectedId by rememberSaveable { mutableStateOf<Int?>(filters.firstOrNull()?.id) }
     var graphicMode by rememberSaveable { mutableStateOf(true) }
     val openFinder = LocalOpenFinder.current
+    val focusManager = LocalFocusManager.current
     LaunchedEffect(filters) {
         if (selectedId != null && filters.none { it.id == selectedId }) selectedId = null
     }
@@ -1396,14 +1398,18 @@ private fun EqTab(state: AppState) {
             selectedId = selectedId,
             focus = { if (it == selectedId) 1f else 0f },
             dimmed = !state.enabled || state.bypass || leftAloneNow() != null,
-            onSelect = { selectedId = it },
-            onDeselect = { selectedId = null },
+            onSelect = { focusManager.clearFocus(); selectedId = it },
+            onDeselect = { focusManager.clearFocus(); selectedId = null },
             editingRoom = !inGraphic,
             onDrag = { id, freq, gain ->
+                focusManager.clearFocus()
                 updateFilter(id) { f -> f.copy(freq = freq, gainDb = if (f.type.hasGain) gain else f.gainDb) }
             },
             onDragEnd = Repo::commit,
-            onDragQ = { id, q -> updateFilter(id) { it.copy(q = q) } },
+            onDragQ = { id, q ->
+                focusManager.clearFocus()
+                updateFilter(id) { it.copy(q = q) }
+            },
         )
             // Explains the spectrum while it shows, faint so it doesn't compete with the curve.
             if (state.analyser) {
@@ -1438,7 +1444,7 @@ private fun EqTab(state: AppState) {
         } else SlidingToggle(
             options = listOf(ToggleOption(stringResource(R.string.ui_graphic)), ToggleOption(stringResource(R.string.ui_parametric))),
             selected = if (graphicMode) 0 else 1,
-            onSelect = { graphicMode = it == 0 },
+            onSelect = { focusManager.clearFocus(); graphicMode = it == 0 },
             modifier = Modifier.weight(1f),
         )
         // Beside the mode rather than on the graph, where the ear legends sit.
@@ -1531,6 +1537,7 @@ private fun EqTab(state: AppState) {
         FilledTonalButton(
             enabled = filters.size < MAX_FILTERS,
             onClick = {
+                focusManager.clearFocus()
                 // The id comes from the filters at the moment of adding, so two quick taps can't share one.
                 var id = 0
                 Repo.edit { p ->
@@ -2257,9 +2264,8 @@ private fun AnalyserChip(state: AppState) {
         onClick = { switch(!on) },
         label = { Text(stringResource(R.string.ui_live_spectrum), maxLines = 1) },
         leadingIcon = { Icon(painterResource(R.drawable.ic_spectrum), contentDescription = null, modifier = Modifier.size(18.dp)) },
-        border = null,
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Palette.SurfaceHigh,
+        border = chipBorder(),
+        colors = FilterChipDefaults.filterChipColors(
             selectedContainerColor = Palette.LitFill.copy(alpha = QUIET_TINT),
             selectedLabelColor = Palette.LitBright,
             selectedLeadingIconColor = Palette.LitBright,
@@ -2298,8 +2304,9 @@ private fun updateFilter(id: Int, transform: (Filter) -> Filter) {
 
 @Composable
 private fun FilterListHeader() {
+    val focusManager = LocalFocusManager.current
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        Modifier.fillMaxWidth().clickable(interactionSource = null, indication = null) { focusManager.clearFocus() }.padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
@@ -2374,7 +2381,8 @@ private fun FilterRow(
             description = stringResource(R.string.ui_q),
             onInteract = onSelect,
         )
-        Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(role = Role.Button) { options = true }, contentAlignment = Alignment.Center) {
+        val focusManager = LocalFocusManager.current
+        Box(Modifier.size(40.dp).clip(androidx.compose.foundation.shape.CircleShape).clickable(role = Role.Button) { focusManager.clearFocus(); options = true }, contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.ui_band_options), tint = Palette.TextDim, modifier = Modifier.size(20.dp))
         }
     }
@@ -2415,14 +2423,15 @@ private fun <T> EqDropdownField(
     onInteract: () -> Unit = {},
 ) {
     var open by remember { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
     Box(modifier) {
         Row(
             Modifier
                 .fillMaxWidth()
                 .heightIn(min = 36.dp)
                 .clip(Corner.small)
-                .background(Palette.SurfaceHigh, Corner.small)
-                .clickable(role = Role.DropdownList) { onInteract(); open = true }
+                .border(1.dp, Palette.KeyBorder, Corner.small)
+                .clickable(role = Role.DropdownList) { focusManager.clearFocus(); onInteract(); open = true }
                 .padding(start = 7.dp, end = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -2511,8 +2520,7 @@ private fun EqNumberField(
         modifier = modifier
             .heightIn(min = 36.dp)
             .clip(Corner.small)
-            .background(if (enabled) Palette.SurfaceHigh else Palette.SurfaceHigh.copy(alpha = 0.45f), Corner.small)
-            .border(1.dp, if (focused) Palette.Lit else Color.Transparent, Corner.small)
+            .border(1.dp, if (focused) Palette.Lit else Palette.KeyBorder, Corner.small)
             .bringIntoViewRequester(requester)
             .onFocusChanged { state ->
                 if (state.isFocused && !focused) {
@@ -2982,9 +2990,8 @@ private fun ReverbRow(state: AppState, status: EngineStatus, saved: Tone?) {
                         Repo.commit()
                     },
                     label = { Text(stringResource(reverbName(room)), maxLines = 1) },
-                    border = null,
+                    border = chipBorder(),
                     colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Palette.SurfaceHigh,
                         selectedContainerColor = Palette.LitFill.copy(alpha = QUIET_TINT),
                         selectedLabelColor = Palette.LitBright,
                         labelColor = Palette.Text,
@@ -3321,9 +3328,8 @@ private fun LimiterDetails(state: AppState) {
                 selected = current == style.settings.clamped(),
                 onClick = { Repo.update { it.withLimiter(style.settings) } },
                 label = { Text(stringResource(style.label), maxLines = 1) },
-                border = null,
-                    colors = FilterChipDefaults.filterChipColors(
-                        containerColor = Palette.SurfaceHigh,
+                border = chipBorder(),
+                colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = Palette.LitFill.copy(alpha = QUIET_TINT),
                     selectedLabelColor = Palette.LitBright,
                     labelColor = Palette.Text,
