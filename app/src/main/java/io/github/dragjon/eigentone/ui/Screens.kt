@@ -2,12 +2,14 @@ package io.github.dragjon.eigentone.ui
 
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import io.github.dragjon.eigentone.data.widthChoice
 import io.github.dragjon.eigentone.data.phoneSurround
 import io.github.dragjon.eigentone.data.widthKind
 import io.github.dragjon.eigentone.data.WidthKind
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
@@ -52,6 +54,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -72,9 +75,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -119,14 +130,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.TimePicker
 import androidx.compose.material3.rememberTimePickerState
-import io.github.dragjon.eigentone.data.Mono
 import io.github.dragjon.eigentone.data.NightSchedule
 import androidx.compose.ui.graphics.graphicsLayer
 import io.github.dragjon.eigentone.data.ClipRisk
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
 import io.github.dragjon.eigentone.data.PresetOrganiser
-import io.github.dragjon.eigentone.engine.MonoSwitch
 import io.github.dragjon.eigentone.engine.PresetShortcuts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -364,9 +373,6 @@ private val LocalOpenFaders = compositionLocalOf<() -> Unit> { error("No expande
 /** Opens the shape library from the graphic EQ. */
 private val LocalOpenShapes =compositionLocalOf<() -> Unit> { error("No shape library") }
 
-/** Opens Studio's library from the Space section. */
-internal val LocalOpenStudio = compositionLocalOf<() -> Unit> { error("No Studio library") }
-
 @Composable
 fun EigentoneApp(onSetEnabled: (Boolean) -> Unit) {
     val state by Repo.state.collectAsStateWithLifecycle()
@@ -397,7 +403,6 @@ fun EigentoneApp(onSetEnabled: (Boolean) -> Unit) {
     var finding by rememberSaveable { mutableStateOf(false) }
     var refining by rememberSaveable { mutableStateOf(false) }
     var browsingShapes by rememberSaveable { mutableStateOf(false) }
-    var browsingStudio by rememberSaveable { mutableStateOf(false) }
     var checkingHearing by rememberSaveable { mutableStateOf(false) }
     var comparing by rememberSaveable { mutableStateOf(false) }
     var sweeping by rememberSaveable { mutableStateOf(false) }
@@ -419,7 +424,6 @@ fun EigentoneApp(onSetEnabled: (Boolean) -> Unit) {
         finding -> Overlay.FINDER
         refining -> Overlay.REFINE
         browsingShapes -> Overlay.SHAPES
-        browsingStudio -> Overlay.STUDIO
         comparingCurves -> Overlay.CURVES
         // After the tools above, so Find your sound opens over the welcome and returns to it.
         !state.welcomeDone -> Overlay.WELCOME
@@ -457,7 +461,6 @@ fun EigentoneApp(onSetEnabled: (Boolean) -> Unit) {
         Overlay.FINDER -> FinderScreen(onSetEnabled = onSetEnabled, onClose = { finding = false })
         Overlay.REFINE -> RefineScreen(onSetEnabled = onSetEnabled, onClose = { refining = false })
         Overlay.SHAPES -> ShapeBrowser(onClose = { browsingShapes = false })
-        Overlay.STUDIO -> StudioLibraryScreen(onClose = { browsingStudio = false })
         Overlay.CURVES -> CurveCompareScreen(onClose = { comparingCurves = false })
         Overlay.WELCOME -> WelcomeScreen(onSetEnabled = onSetEnabled, onFindSound = { finding = true })
         // What was open or chosen on the app's pages is kept while a tool covers them, and is there on coming back.
@@ -466,7 +469,6 @@ fun EigentoneApp(onSetEnabled: (Boolean) -> Unit) {
                 finder = { finding = true },
                 refine = { refining = true },
                 shapes = { browsingShapes = true },
-                studio = { browsingStudio = true },
                 hearing = { checkingHearing = true },
                 compare = { comparing = true },
                 sweep = { sweeping = true },
@@ -480,14 +482,13 @@ fun EigentoneApp(onSetEnabled: (Boolean) -> Unit) {
     }
 }
 
-private enum class Overlay { FADERS, PEAKS, CONSOLE, SWEEP, COMPARE, HEARING, FINDER, REFINE, SHAPES, STUDIO, CURVES, WELCOME }
+private enum class Overlay { FADERS, PEAKS, CONSOLE, SWEEP, COMPARE, HEARING, FINDER, REFINE, SHAPES, CURVES, WELCOME }
 
 /** Opens each full screen; passed down, since the screens are chosen above the app's own content. */
 private class OverlayOpeners(
     val finder: () -> Unit,
     val refine: () -> Unit,
     val shapes: () -> Unit,
-    val studio: () -> Unit,
     val hearing: () -> Unit,
     val compare: () -> Unit,
     val sweep: () -> Unit,
@@ -590,7 +591,6 @@ private fun AppScreen(
         LocalOpenFinder provides open.finder,
         LocalOpenRefine provides open.refine,
         LocalOpenShapes provides open.shapes,
-        LocalOpenStudio provides open.studio,
         LocalOpenHearing provides open.hearing,
         LocalOpenCompare provides open.compare,
         LocalOpenSweep provides open.sweep,
@@ -608,15 +608,13 @@ private fun AppScreen(
             val (target, section) = when (name) {
                 "Night", "Level" -> Tab.SYSTEM to R.string.ui_dynamics
                 "Input", "Limiter" -> Tab.SYSTEM to R.string.ui_level
-                "Shell" -> Tab.SYSTEM to R.string.ui_shell_access
                 "Chain" -> Tab.SYSTEM to R.string.ui_chain
-                "AppVolume" -> Tab.SYSTEM to R.string.ui_app_volume
                 "LeaveAlone" -> Tab.SYSTEM to R.string.ui_leave_alone
+                "PlayingApp" -> Tab.SYSTEM to R.string.ui_playing_app_access
                 "PerApp" -> Tab.PRESETS to R.string.ui_per_app_presets
                 "Quiet" -> Tab.HEADPHONES to R.string.ui_quiet_listening
                 "Ears", "Balance" -> Tab.HEADPHONES to R.string.ui_your_ears
                 "Correction" -> Tab.HEADPHONES to R.string.ui_hp_correction
-                "Codec" -> Tab.HEADPHONES to R.string.ui_bluetooth
                 "Device" -> Tab.HEADPHONES to null
                 "EQ" -> Tab.EQ to null
                 "Tone" -> Tab.SOUND to R.string.ui_tone
@@ -627,7 +625,7 @@ private fun AppScreen(
             // Space is long, so its effects stop at their own row rather than at the section's heading.
             SectionFocus.row = when (name) {
                 "Width", "Surround" -> "Width"
-                "Crossfeed", "Mono", "Studio", "Reverb" -> name
+                "Reverb" -> name
                 else -> null
             }
             if (target == Tab.SYSTEM && tab != Tab.SYSTEM) setBeforeSettings(tab)
@@ -636,10 +634,11 @@ private fun AppScreen(
             SectionFocus.request = section?.let { appText(it) }
         },
     ) {
+        val settingsOpen = tab == Tab.SYSTEM
         Scaffold(
             containerColor = Palette.Background,
-            topBar = { TopBar(state, status, showCurve = tab != Tab.EQ, settingsOpen = tab == Tab.SYSTEM, onSettings = toggleSettings, onSetEnabled) },
-            bottomBar = {
+            topBar = { if (!settingsOpen) TopBar(state, status, showCurve = tab != Tab.EQ, settingsOpen = false, onSettings = toggleSettings, onSetEnabled) },
+            bottomBar = { if (!settingsOpen) {
                 // The tabs float in a rounded, frosted pill, matching the strip at the top (user decision), over a band
                 // that tints in towards the bottom of the screen, so the page fades away rather than ending at an edge.
                 // The band is a plain tint: a blur that grew towards the bottom cost about 8 ms a frame on a Galaxy A54
@@ -717,7 +716,7 @@ private fun AppScreen(
                 }
                 }
                 }
-            },
+            } },
         ) { padding ->
             // Android's predictive back (MD3 audit): as Back is swiped, Settings shrinks towards the swipe's edge and the
             // page it opened over shows beneath, so where Back leads is seen before letting go. Let go to return, or
@@ -752,6 +751,8 @@ private fun AppScreen(
             // The page runs on under both bars, which fade into it, so these keep its content clear of them.
             val topInset = padding.calculateTopPadding()
             val bottomInset = padding.calculateBottomPadding()
+            val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+            val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
             // Floating notes sit just above the tab pill, not above the fade band over it, so they keep their usual gap.
             val barsInset = (bottomInset - TAB_BAND_FADE_DP.dp).coerceAtLeast(0.dp)
             Box(
@@ -805,10 +806,13 @@ private fun AppScreen(
                         val pageScroll = remember(t) {
                             PageScroll(scrolls.getValue(t)) { androidx.compose.ui.geometry.Rect(pageOrigin, pageSize) }
                         }
+                        val settingsPage = t == Tab.SYSTEM
+                        val pageTop = if (settingsPage) statusTop + PAGE_TOP_DP.dp else topInset + stripBand + PAGE_TOP_DP.dp
+                        val pageBottom = if (settingsPage) navBottom + UNSAVED_BAR_ROOM_DP.dp else bottomInset + UNSAVED_BAR_ROOM_DP.dp
                         CompositionLocalProvider(
                             LocalPageShown provides shownNow,
-                            LocalTopCover provides topInset + stripBand + PAGE_TOP_DP.dp,
-                            LocalBottomCover provides bottomInset,
+                            LocalTopCover provides pageTop,
+                            LocalBottomCover provides if (settingsPage) navBottom else bottomInset,
                             LocalPageScroll provides pageScroll,
                         ) {
                             // The whole width scrolls, so the space beside the page works too, as on a tablet or in landscape.
@@ -831,20 +835,29 @@ private fun AppScreen(
                                         val p = presence.value
                                         val entering = t == pages.targetState
                                         if (pages.targetState == Tab.SYSTEM || pages.currentState == Tab.SYSTEM) {
-                                            // Settings opens from the gear rather than sitting beside the tabs, so it fades
-                                            // through instead of sliding, which would place it to the right of the last tab
-                                            // (user decision). The old page fades out first, then Settings fades in while
-                                            // growing very slightly, and the reverse on the way back.
-                                            translationX = 0f
-                                            val arriving = ((p - FADE_THROUGH_SPLIT) / (1f - FADE_THROUGH_SPLIT)).coerceIn(0f, 1f)
-                                            alpha = if (entering) arriving else ((p - (1f - FADE_THROUGH_SPLIT)) / FADE_THROUGH_SPLIT).coerceIn(0f, 1f)
-                                            val scale = if (entering) FADE_THROUGH_SCALE + (1f - FADE_THROUGH_SCALE) * arriving else 1f
-                                            scaleX = scale
-                                            scaleY = scale
+                                            // Settings is a secondary screen: it slides in from the right, and back out
+                                            // the same way to the tab it opened from.
+                                            val opening = pages.targetState == Tab.SYSTEM
+                                            if (opening) {
+                                                if (t == Tab.SYSTEM) {
+                                                    translationX = (1f - p) * size.width
+                                                    alpha = p
+                                                } else {
+                                                    translationX = -p * size.width / 4f
+                                                    alpha = 1f - p
+                                                }
+                                            } else {
+                                                if (t == Tab.SYSTEM) {
+                                                    translationX = p * size.width
+                                                    alpha = 1f - p
+                                                } else {
+                                                    translationX = -(1f - p) * size.width / 4f
+                                                    alpha = p
+                                                }
+                                            }
                                             val back = backProgress
                                             if (back > 0f) {
                                                 if (t == Tab.SYSTEM) {
-                                                    // Material's back motion: down to 90%, edging away from the swipe.
                                                     val shrink = 1f - BACK_SHRINK * back
                                                     scaleX = shrink
                                                     scaleY = shrink
@@ -870,7 +883,7 @@ private fun AppScreen(
                                         .widthIn(max = 640.dp)
                                         .fillMaxWidth()
                                         // Room at the end, so the last setting can scroll clear of the floating save bar.
-                                        .padding(start = 16.dp, end = 16.dp, top = topInset + stripBand + PAGE_TOP_DP.dp, bottom = bottomInset + UNSAVED_BAR_ROOM_DP.dp),
+                                        .padding(start = 16.dp, end = 16.dp, top = pageTop, bottom = pageBottom),
                                     verticalArrangement = SectionSpacing,
                                 ) {
                                     when (t) {
@@ -878,7 +891,7 @@ private fun AppScreen(
                                         Tab.SOUND -> SoundTab(seen.first)
                                         Tab.PRESETS -> PresetsTab(seen.first)
                                         Tab.HEADPHONES -> HeadphonesTab(seen.first)
-                                        Tab.SYSTEM -> SystemTab(seen.first, seen.second)
+                                        Tab.SYSTEM -> SystemTab(seen.first, seen.second, onBack = toggleSettings)
                                     }
                                 }
                             }
@@ -888,6 +901,7 @@ private fun AppScreen(
                 }
                 // The status strip floats over the top of the page (tester feedback): the page scrolls on up under it,
                 // seen faintly through a band of the page colour that fades away below the strip.
+                if (!settingsOpen) {
                 val stripFade = Palette.Bar
                 // One frosting from the top of the screen down behind the strip, under the top bar, which is clear, and
                 // fading out below the strip. Two frostings, the bar's and one below it, each blurred only their own
@@ -925,6 +939,16 @@ private fun AppScreen(
                         .tourTarget(TourStop.STRIP),
                 ) {
                     LiveStrip(state, showCurve = tab != Tab.EQ)
+                }
+                } else {
+                    // Keeps scrolled Settings content from showing behind the status bar icons.
+                    Box(
+                        Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(statusTop)
+                            .background(Palette.Background),
+                    )
                 }
                 // Floats over the page rather than sitting in it, so appearing can never move anything,
                 // such as a fader under a finger that's still dragging it.
@@ -1183,20 +1207,10 @@ private fun TopBar(
         Row(Modifier.padding(start = 8.dp).tourTarget(TourStop.POWER), verticalAlignment = Alignment.CenterVertically) {
             if (state.enabled) BypassButton(state.bypass)
             val view = androidx.compose.ui.platform.LocalView.current
-            // A shell in the thumb while shell access is running, so it's plain at a glance whether Studio, crossfeed
-            // and the rest can work. It isn't an effect, so it stays out of the strip (user decision).
-            val shell by io.github.dragjon.eigentone.engine.MonoSwitch.status.collectAsStateWithLifecycle()
-            val shellRunning = shell.stageReady
-            val shellWords = stringResource(R.string.ui_power_shell_running)
             Switch(
                 // In the second accent, since it's the switch that matters most (user decision).
                 colors = switchColors(accent = true),
                 checked = state.enabled,
-                thumbContent = if (shellRunning) {
-                    { Icon(painterResource(R.drawable.ic_shell), contentDescription = null, modifier = Modifier.size(androidx.compose.material3.SwitchDefaults.IconSize)) }
-                } else {
-                    null
-                },
                 // Felt as well as seen, since it's the switch that matters most.
                 onCheckedChange = { on ->
                     Haptics.toggle(view, on)
@@ -1206,7 +1220,7 @@ private fun TopBar(
                     .litGlow(state.enabled && !state.bypass && leftAloneNow() == null)
                     .padding(start = 8.dp)
                     // Said with the name, so the switch's own on or off is still read as its state.
-                    .semantics { contentDescription = if (shellRunning) "Eigentone, $shellWords" else "Eigentone" },
+                    .semantics { contentDescription = "Eigentone" },
             )
         }
         // The gear turns as Settings opens, and turns back as it closes (tester feedback).
@@ -1296,19 +1310,16 @@ private fun EqTab(state: AppState) {
     val openFinder = LocalOpenFinder.current
     // The chosen filter can stop existing without a tap here, as when Discard, undo or switching preset
     // removes it. Falling back to the first filter keeps the editor open rather than leaving nothing chosen.
-    val swipeFocus = remember { SwipeFocus() }
     val selected = filters.firstOrNull { it.id == selectedId } ?: filters.firstOrNull()
     LaunchedEffect(selected?.id) { if (selected?.id != selectedId) selectedId = selected?.id }
     val showParametric = Disclosure.parametric(state)
     val inGraphic = graphicMode || !showParametric
-    // The graph grows for parametric editing and shrinks back above the faders, rather than jumping.
-    val graphHeight = androidx.compose.animation.core.animateDpAsState(if (inGraphic) 170.dp else 260.dp, tween(TAB_SLIDE_MS, easing = LinearOutSlowInEasing), label = "graphHeight")
+    val graphHeight = 170.dp
     val attenuation by Repo.attenuationDb.collectAsStateWithLifecycle()
     val curveFilters = remember(state, attenuation, Repo.output.value.key) { Processing.effectiveFilters(state, attenuation, Repo.output.value.key) }
     val graphOutput by Repo.output.collectAsStateWithLifecycle()
-    val realWidth = MonoSwitch.status.collectAsStateWithLifecycle().value.realWidth
-    val earCurves = remember(curveFilters, state.current.filters, state.earCorrections, graphOutput.key, state.widthKind, state.bypass, realWidth) {
-        if (state.bypass) null else Processing.channelFilters(state, graphOutput.key, curveFilters, leanWidth = !realWidth)
+    val earCurves = remember(curveFilters, state.current.filters, state.earCorrections, graphOutput.key, state.widthKind, state.bypass) {
+        if (state.bypass) null else Processing.channelFilters(state, graphOutput.key, curveFilters)
     }
     // The measured points of the ear correction, sitting on each ear's own curve.
     val earMarkers = remember(earCurves, state.earCorrections, graphOutput.key) {
@@ -1370,7 +1381,7 @@ private fun EqTab(state: AppState) {
             legendInsetDp = if (state.analyser) SPECTRUM_INFO_INSET_DP else 0,
             // Graphic mode has its own faders, so the parametric nodes would only get in the way.
             filters = if (inGraphic) emptyList() else filters,
-            height = { graphHeight.value },
+            height = { graphHeight },
             curveFilters = earCurves?.first ?: curveFilters,
             rightCurveFilters = earCurves?.second,
             ghostFilters = savedCurve,
@@ -1379,7 +1390,7 @@ private fun EqTab(state: AppState) {
             // Not read while the page is out of view, so the graph isn't redrawn off screen with every reading.
             spectrum = { if (pageShown() && state.analyser) spectrumState.value else null },
             selectedId = selectedId,
-            focus = { swipeFocus.of(it, selectedId) },
+            focus = { if (it == selectedId) 1f else 0f },
             dimmed = !state.enabled || state.bypass || leftAloneNow() != null,
             onSelect = { selectedId = it },
             onDrag = { id, freq, gain ->
@@ -1443,6 +1454,69 @@ private fun EqTab(state: AppState) {
         return@Column
     }
 
+    val snackbar = LocalSnackbar.current
+    val snackScope = LocalSnackScope.current
+    val filterDeleted = stringResource(R.string.ui_filter_deleted)
+    val dynamicPlaced = remember(state) {
+        val target = Processing.target(state.copy(bypass = false), 0.0)
+        io.github.dragjon.eigentone.data.Dynamics.placedIds(target.dynamics, target.tamers)
+    }
+    val latest = androidx.compose.runtime.rememberUpdatedState(filters)
+    val onDelete = remember(snackbar, snackScope, filterDeleted) { { shown: Filter ->
+        val index = latest.value.indexOfFirst { it.id == shown.id }
+        val deletedId = shown.id
+        val presetId = Repo.state.value.current.id
+        Repo.commit()
+        Repo.edit { p -> p.copy(filters = p.filters.filterNot { it.id == deletedId }) }
+        Repo.commit()
+        val remaining = Repo.state.value.current.filters
+        selectedId = remaining.getOrNull(index.coerceAtMost(remaining.lastIndex))?.id
+        // Deleting a preset offers Undo, and so does deleting a filter.
+        snackScope.offerUndo(
+            snackbar,
+            filterDeleted,
+            // The filter itself is put back, as undoing one step took back whatever was changed since instead.
+            undo = {
+                Repo.commit()
+                Repo.edit { p ->
+                    if (p.id != presetId || p.filters.size >= MAX_FILTERS || p.filters.any { it.id == deletedId }) p
+                    else p.copy(filters = p.filters.toMutableList().apply { add(index.coerceIn(0, size), shown) })
+                }
+                Repo.commit()
+                selectedId = deletedId
+            },
+            redo = {
+                Repo.edit { p -> if (p.id != presetId) p else p.copy(filters = p.filters.filterNot { it.id == deletedId }) }
+                Repo.commit()
+                val left = Repo.state.value.current.filters
+                selectedId = left.getOrNull(index.coerceAtMost(left.lastIndex))?.id
+            },
+        )
+    } }
+
+    if (filters.isEmpty()) {
+        Text(
+            stringResource(R.string.ui_no_filters_yet_add_one_to),
+            color = Palette.TextDim,
+            style = MaterialTheme.typography.bodyMedium,
+        )
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FilterListHeader()
+            filters.forEachIndexed { index, filter ->
+                FilterRow(
+                    filter = filter,
+                    selected = filter.id == selectedId,
+                    place = index,
+                    count = filters.size,
+                    dynamicPlaced = filter.id in dynamicPlaced,
+                    onSelect = { selectedId = filter.id },
+                    onDelete = { onDelete(filter) },
+                )
+            }
+        }
+    }
+
     Row(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1467,69 +1541,6 @@ private fun EqTab(state: AppState) {
             Text(stringResource(R.string.ui_add_filter))
         }
         UndoRedoButtons()
-    }
-
-    if (selected == null) {
-        Text(
-            if (filters.isEmpty()) stringResource(R.string.ui_no_filters_yet_add_one_to)
-            else stringResource(R.string.ui_tap_a_point_on_the_curve),
-            color = Palette.TextDim,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-    } else {
-        val snackbar = LocalSnackbar.current
-        val snackScope = LocalSnackScope.current
-        val filterDeleted = stringResource(R.string.ui_filter_deleted)
-        val dynamicPlaced = remember(state) {
-            val target = Processing.target(state.copy(bypass = false), 0.0)
-            io.github.dragjon.eigentone.data.Dynamics.placedIds(target.dynamics, target.tamers)
-        }
-        // Swiped to, or slid in from the side it sits on, by its place in the list.
-        // Kept between edits, so moving a slider only builds its own panel again and not the ones ready beside it.
-        val latest = androidx.compose.runtime.rememberUpdatedState(filters)
-        val onStep = remember { { id: Int, by: Int -> latest.value.let { all -> all.getOrNull(all.indexOfFirst { it.id == id } + by)?.let { selectedId = it.id } }; Unit } }
-        val onDelete = remember(snackbar, snackScope, filterDeleted) { { shown: Filter ->
-            val index = latest.value.indexOfFirst { it.id == shown.id }
-            val deletedId = shown.id
-            val presetId = Repo.state.value.current.id
-            Repo.commit()
-            Repo.edit { p -> p.copy(filters = p.filters.filterNot { it.id == deletedId }) }
-            Repo.commit()
-            val remaining = Repo.state.value.current.filters
-            selectedId = remaining.getOrNull(index.coerceAtMost(remaining.lastIndex))?.id
-            // Deleting a preset offers Undo, and so does deleting a filter.
-            snackScope.offerUndo(
-                snackbar,
-                filterDeleted,
-                // The filter itself is put back, as undoing one step took back whatever was changed since instead.
-                undo = {
-                    Repo.commit()
-                    Repo.edit { p ->
-                        if (p.id != presetId || p.filters.size >= MAX_FILTERS || p.filters.any { it.id == deletedId }) p
-                        else p.copy(filters = p.filters.toMutableList().apply { add(index.coerceIn(0, size), shown) })
-                    }
-                    Repo.commit()
-                    selectedId = deletedId
-                },
-                redo = {
-                    Repo.edit { p -> if (p.id != presetId) p else p.copy(filters = p.filters.filterNot { it.id == deletedId }) }
-                    Repo.commit()
-                    val left = Repo.state.value.current.filters
-                    selectedId = left.getOrNull(index.coerceAtMost(left.lastIndex))?.id
-                },
-            )
-        } }
-        SwipeBetween(ids = filters.map { it.id }, selected = selected.id, onSelect = { selectedId = it }, focus = swipeFocus) { shownId ->
-        val shown = filters.firstOrNull { it.id == shownId } ?: return@SwipeBetween
-        FilterEditor(
-            filter = shown,
-            place = filters.indexOf(shown),
-            count = filters.size,
-            dynamicPlaced = shownId in dynamicPlaced,
-            onStep = onStep,
-            onDelete = onDelete,
-        )
-        }
     }
     }
     }
@@ -1595,9 +1606,6 @@ private fun changeSummary(parts: List<Pair<PresetChanges.Part, Int>>): String {
             PresetChanges.Part.STRENGTH -> stringResource(R.string.ui_changes_strength)
             PresetChanges.Part.CORRECTION -> stringResource(R.string.ui_changes_correction)
             PresetChanges.Part.WIDTH -> stringResource(R.string.ui_changes_width)
-            PresetChanges.Part.CROSSFEED -> stringResource(R.string.ui_changes_crossfeed)
-            PresetChanges.Part.STUDIO -> stringResource(R.string.ui_changes_studio)
-            PresetChanges.Part.MONO -> stringResource(R.string.ui_changes_mono)
             PresetChanges.Part.COMPRESSOR -> stringResource(R.string.ui_changes_compressor)
             PresetChanges.Part.CLARITY -> stringResource(R.string.ui_changes_clarity)
             PresetChanges.Part.REVERB -> stringResource(R.string.ui_changes_reverb)
@@ -2281,209 +2289,356 @@ private fun updateFilter(id: Int, transform: (Filter) -> Filter) {
 }
 
 @Composable
-private fun FilterEditor(filter: Filter, place: Int, count: Int, dynamicPlaced: Boolean, onStep: (Int, Int) -> Unit, onDelete: (Filter) -> Unit) {
-    SettingsSection(
-        stringResource(R.string.ui_filter_of, place + 1, count),
-        trailing = {
-            // Nodes can overlap on the graph, so every filter is also reachable from here.
-            IconButton(enabled = place > 0, onClick = { onStep(filter.id, -1) }) {
-                Icon(Icons.Filled.KeyboardArrowLeft, contentDescription = stringResource(R.string.ui_previous_filter))
-            }
-            IconButton(enabled = place < count - 1, onClick = { onStep(filter.id, 1) }) {
-                Icon(Icons.Filled.KeyboardArrowRight, contentDescription = stringResource(R.string.ui_next_filter))
-            }
-            IconButton(onClick = { onDelete(filter) }) {
-                Icon(painterResource(R.drawable.ic_delete), contentDescription = stringResource(R.string.ui_delete_filter), tint = Palette.TextDim)
-            }
-        },
+private fun FilterListHeader() {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        SwitchSetting(stringResource(R.string.ui_enabled), Help.filterEnabled, filter.enabled) { on ->
-            updateFilter(filter.id) { it.copy(enabled = on) }
-            Repo.commit()
+        Text(stringResource(R.string.ui_type), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1, modifier = Modifier.weight(1.3f))
+        Text(stringResource(R.string.ui_eq_hz), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(1f))
+        Text(stringResource(R.string.ui_eq_db), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(0.95f))
+        Text(stringResource(R.string.ui_eq_q), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.weight(0.75f))
+        Spacer(Modifier.size(48.dp))
+    }
+}
+
+@Composable
+private fun FilterRow(
+    filter: Filter,
+    selected: Boolean,
+    place: Int,
+    count: Int,
+    dynamicPlaced: Boolean,
+    onSelect: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    var options by remember { mutableStateOf(false) }
+    val typeOptions = filterTypeOptions()
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(PanelShape)
+            .background(if (selected) Palette.SurfaceHigh else Palette.Surface)
+            .clickable(role = Role.Button, onClick = onSelect)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        EqDropdownField(
+            value = filter.type,
+            options = typeOptions,
+            onPick = { type ->
+                updateFilter(filter.id) { it.copy(type = type) }
+                Repo.commit()
+                onSelect()
+            },
+            modifier = Modifier.weight(1.3f),
+            contentDescription = stringResource(R.string.ui_type),
+        )
+        EqNumberField(
+            value = filter.freq,
+            enabled = true,
+            format = ::formatFreqField,
+            parse = ::parseFreqField,
+            onChange = { v -> updateFilter(filter.id) { it.copy(freq = v.coerceIn(Eq.MIN_FREQ, Eq.MAX_FREQ)) } },
+            onCommit = Repo::commit,
+            modifier = Modifier.weight(1f),
+            description = stringResource(R.string.ui_frequency),
+        )
+        EqNumberField(
+            value = filter.gainDb,
+            enabled = filter.type.hasGain,
+            format = ::formatGainField,
+            parse = { it.trim().replace(',', '.').toDoubleOrNull() },
+            onChange = { v -> updateFilter(filter.id) { it.copy(gainDb = snapDb(v.toFloat()).coerceIn(-Eq.MAX_GAIN, Eq.MAX_GAIN)) } },
+            onCommit = Repo::commit,
+            modifier = Modifier.weight(0.95f),
+            description = stringResource(R.string.ui_gain),
+        )
+        EqNumberField(
+            value = filter.q,
+            enabled = !(filter.type.hasSlope && Eq.slopeOf(filter) == 6),
+            format = ::formatQField,
+            parse = { it.trim().replace(',', '.').toDoubleOrNull() },
+            onChange = { v -> updateFilter(filter.id) { it.copy(q = v.coerceIn(Eq.MIN_Q, Eq.MAX_Q)) } },
+            onCommit = Repo::commit,
+            modifier = Modifier.weight(0.75f),
+            description = stringResource(R.string.ui_q),
+        )
+        IconButton(onClick = { options = true }, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Filled.MoreVert, contentDescription = stringResource(R.string.ui_band_options), tint = Palette.TextDim)
         }
-        RowDivider()
-        SettingBlock(header = true) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.ui_type), style = MaterialTheme.typography.bodyLarge, color = Palette.Text)
-                InfoButton(Help.filterType)
-            }
-            // Each chip takes the width its name needs and the rows wrap, so no name is ever cut short.
-            @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-            androidx.compose.foundation.layout.FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                TypeChip(filter, FilterType.BELL, stringResource(R.string.ui_bell), Modifier)
-                TypeChip(filter, FilterType.LOW_SHELF, stringResource(R.string.ui_low_shelf), Modifier)
-                TypeChip(filter, FilterType.HIGH_SHELF, stringResource(R.string.ui_high_shelf), Modifier)
-                TypeChip(filter, FilterType.TILT, stringResource(R.string.ui_tilt), Modifier)
-                TypeChip(filter, FilterType.HIGH_PASS, stringResource(R.string.ui_high_pass), Modifier)
-                TypeChip(filter, FilterType.LOW_PASS, stringResource(R.string.ui_low_pass), Modifier)
-                TypeChip(filter, FilterType.NOTCH, stringResource(R.string.ui_notch), Modifier)
-                TypeChip(filter, FilterType.BAND_PASS, stringResource(R.string.ui_band_pass), Modifier)
-            }
-        }
-        RowDivider()
-        SettingBlock(header = true) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.ui_channel), style = MaterialTheme.typography.bodyLarge, color = Palette.Text)
-                InfoButton(Help.channel)
-            }
-            val channels = listOf(
-                io.github.dragjon.eigentone.dsp.FilterChannel.BOTH to stringResource(R.string.ui_channel_both),
-                io.github.dragjon.eigentone.dsp.FilterChannel.LEFT to stringResource(R.string.ui_channel_left),
-                io.github.dragjon.eigentone.dsp.FilterChannel.RIGHT to stringResource(R.string.ui_channel_right),
+    }
+    if (options) {
+        FilterOptionsDialog(
+            filter = filter,
+            place = place,
+            count = count,
+            dynamicPlaced = dynamicPlaced,
+            onDismiss = { options = false },
+            onDelete = {
+                options = false
+                onDelete()
+            },
+        )
+    }
+}
+
+@Composable
+private fun filterTypeOptions(): List<Pair<FilterType, String>> = listOf(
+    FilterType.BELL to stringResource(R.string.ui_bell),
+    FilterType.LOW_SHELF to stringResource(R.string.ui_low_shelf),
+    FilterType.HIGH_SHELF to stringResource(R.string.ui_high_shelf),
+    FilterType.TILT to stringResource(R.string.ui_tilt),
+    FilterType.HIGH_PASS to stringResource(R.string.ui_high_pass),
+    FilterType.LOW_PASS to stringResource(R.string.ui_low_pass),
+    FilterType.NOTCH to stringResource(R.string.ui_notch),
+    FilterType.BAND_PASS to stringResource(R.string.ui_band_pass),
+)
+
+@Composable
+private fun <T> EqDropdownField(
+    value: T,
+    options: List<Pair<T, String>>,
+    onPick: (T) -> Unit,
+    modifier: Modifier = Modifier,
+    contentDescription: String,
+) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .clip(Corner.small)
+                .border(1.dp, Palette.KeyBorder, Corner.small)
+                .clickable(role = Role.DropdownList) { open = true }
+                .padding(start = 8.dp, end = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val label = options.firstOrNull { it.first == value }?.second ?: options.firstOrNull()?.second.orEmpty()
+            Text(
+                label,
+                style = MaterialTheme.typography.labelLarge,
+                color = Palette.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
             )
-            SlidingToggle(
-                options = channels.map { (_, name) -> ToggleOption(name) },
-                selected = channels.indexOfFirst { it.first == filter.channel }.coerceAtLeast(0),
-                onSelect = { i ->
-                    val channel = channels[i].first
-                    if (filter.channel != channel) {
-                        updateFilter(filter.id) { it.copy(channel = channel) }
-                        Repo.commit()
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().keepsSwipes(),
+            Icon(
+                Icons.Filled.ArrowDropDown,
+                contentDescription = contentDescription,
+                tint = Palette.TextDim,
+                modifier = Modifier.size(20.dp),
             )
         }
-        if (filter.type.hasSlope) {
-            RowDivider()
-            SettingBlock(header = true) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(stringResource(R.string.ui_slope), style = MaterialTheme.typography.bodyLarge, color = Palette.Text)
-                    InfoButton(Help.slope)
-                    Spacer(Modifier.weight(1f))
-                    Text(stringResource(R.string.ui_db_per_octave), style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
-                }
-                val current = Eq.slopeOf(filter)
-                SlidingToggle(
-                    options = Eq.SLOPES.map { ToggleOption("$it", description = appText(R.string.ui_slope_option, it)) },
-                    selected = Eq.SLOPES.indexOf(current).coerceAtLeast(0),
-                    onSelect = { i ->
-                        val option = Eq.SLOPES[i]
-                        if (current != option) {
-                            updateFilter(filter.id) { it.copy(slope = option) }
-                            Repo.commit()
-                        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { (option, label) ->
+                DropdownMenuItem(
+                    text = { Text(label, color = if (option == value) Palette.LitBright else Palette.Text) },
+                    onClick = {
+                        open = false
+                        if (option != value) onPick(option)
                     },
-                    modifier = Modifier.fillMaxWidth().keepsSwipes(),
                 )
             }
         }
-        RowDivider()
-        SliderSetting(
-            title = stringResource(R.string.ui_frequency),
-            tip = Help.frequency,
-            readout = formatHz(filter.freq),
-            value = Eq.logPosition(filter.freq).toFloat(),
-            range = 0f..1f,
-            // Frequency has no "off" value, so every position reads as a plain value.
-            default = Eq.logPosition(filter.freq).toFloat(),
-            onChange = { t -> updateFilter(filter.id) { it.copy(freq = Eq.logFreq(t.toDouble())) } },
-            onFinished = Repo::commit,
-        )
-        if (filter.type.hasGain) {
-            RowDivider()
-            SliderSetting(
-                title = stringResource(R.string.ui_gain),
-                tip = Help.gain,
-                readout = formatDb(filter.gainDb),
-                value = filter.gainDb.toFloat(),
-                range = -Eq.MAX_GAIN.toFloat()..Eq.MAX_GAIN.toFloat(),
-                default = 0f,
-                origin = 0f,
-                onChange = { g -> updateFilter(filter.id) { it.copy(gainDb = snapDb(g)) } },
-                onFinished = Repo::commit,
-            )
-        }
-        // A 6 dB slope has a single gentle bend, so there's no Q to set.
-        if (!(filter.type.hasSlope && Eq.slopeOf(filter) == 6)) {
-        RowDivider()
-        SliderSetting(
-            title = stringResource(R.string.ui_q),
-            tip = Help.q,
-            readout = String.format(Locale.US, "%.2f", filter.q),
-            value = qPosition(filter.q),
-            range = 0f..1f,
-            default = qPosition(1.0),
-            onChange = { t -> updateFilter(filter.id) { it.copy(q = qFromPosition(t)) } },
-            onFinished = Repo::commit,
-        )
-        }
-        if (filter.canBeDynamic) DynamicFilterRows(filter, placed = dynamicPlaced)
     }
 }
 
-/**
- * Turns a bell or shelf into a dynamic one, which also turns its range down while that range is loud. It
- * uses a band of Android's multiband compressor, which the compressor and Clarity share, so it says when
- * there's no band left for it.
- */
 @Composable
-private fun DynamicFilterRows(filter: Filter, placed: Boolean) {
-    val dynamic = filter.dynamic
-    RowDivider()
-    SwitchSetting(
-        stringResource(R.string.ui_dynamic),
-        Help.dynamicFilter,
-        dynamic != null,
-        detail = when {
-            dynamic == null -> stringResource(R.string.ui_dynamic_detail)
-            placed -> null
-            else -> stringResource(R.string.ui_dynamic_no_room)
-        },
-    ) { on ->
-        updateFilter(filter.id) { it.copy(dynamic = if (on) it.dynamic ?: io.github.dragjon.eigentone.dsp.FilterDynamics() else null) }
-        Repo.commit()
+private fun EqNumberField(
+    value: Double,
+    enabled: Boolean,
+    format: (Double) -> String,
+    parse: (String) -> Double?,
+    onChange: (Double) -> Unit,
+    onCommit: () -> Unit,
+    modifier: Modifier = Modifier,
+    description: String,
+) {
+    var focused by remember { mutableStateOf(false) }
+    var text by remember { mutableStateOf(if (enabled) format(value) else "—") }
+    val currentValue = androidx.compose.runtime.rememberUpdatedState(value)
+    val focusManager = LocalFocusManager.current
+    LaunchedEffect(value, enabled) {
+        if (!focused) text = if (enabled) format(value) else "—"
     }
-    if (dynamic == null) return
-    RowDivider()
-    SliderSetting(
-        title = stringResource(R.string.ui_threshold),
-        tip = Help.dynamicFilter,
-        readout = String.format(Locale.US, "%.0f dB", dynamic.thresholdDb),
-        value = dynamic.thresholdDb.toFloat(),
-        range = -60f..0f,
-        default = -30f,
-        onChange = { v -> updateFilter(filter.id) { it.copy(dynamic = dynamic.copy(thresholdDb = kotlin.math.round(v.toDouble()))) } },
-        onFinished = Repo::commit,
-    )
-    RowDivider()
-    SliderSetting(
-        title = stringResource(R.string.ui_ratio),
-        tip = Help.dynamicFilter,
-        readout = String.format(Locale.US, "%.1f:1", dynamic.ratio),
-        value = dynamic.ratio.toFloat(),
-        range = 1f..10f,
-        default = 3f,
-        onChange = { v -> updateFilter(filter.id) { it.copy(dynamic = dynamic.copy(ratio = kotlin.math.round(v * 2.0) / 2.0)) } },
-        onFinished = Repo::commit,
-    )
-}
-
-@Composable
-private fun TypeChip(filter: Filter, type: FilterType, label: String, modifier: Modifier) {
-    FilterChip(
-        modifier = modifier,
-        selected = filter.type == type,
-        onClick = {
-            updateFilter(filter.id) { it.copy(type = type) }
-            Repo.commit()
+    fun finish() {
+        focused = false
+        text = if (enabled) format(currentValue.value) else "—"
+        onCommit()
+        focusManager.clearFocus()
+    }
+    BasicTextField(
+        value = text,
+        onValueChange = { raw ->
+            if (!enabled) return@BasicTextField
+            text = raw
+            parse(raw)?.let(onChange)
         },
-        label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = Palette.LitFill.copy(alpha = QUIET_TINT),
-            selectedLabelColor = Palette.LitBright,
-            labelColor = Palette.Text,
+        enabled = enabled,
+        singleLine = true,
+        textStyle = Readout.copy(
+            fontSize = MaterialTheme.typography.labelLarge.fontSize,
+            color = if (enabled) Palette.Text else Palette.TextDim.copy(alpha = 0.5f),
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         ),
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { finish() }),
+        modifier = modifier
+            .heightIn(min = 44.dp)
+            .clip(Corner.small)
+            .border(1.dp, if (focused) Palette.Lit else Palette.KeyBorder, Corner.small)
+            .onFocusChanged { state ->
+                if (focused && !state.isFocused) finish()
+                focused = state.isFocused
+            }
+            .semantics { contentDescription = description },
+        decorationBox = { inner ->
+            Box(
+                Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 3.dp),
+                contentAlignment = Alignment.Center,
+            ) { inner() }
+        },
     )
 }
 
-private fun qPosition(q: Double): Float =
-    (log10(q / Eq.MIN_Q) / log10(Eq.MAX_Q / Eq.MIN_Q)).toFloat()
+@Composable
+private fun FilterOptionsDialog(
+    filter: Filter,
+    place: Int,
+    count: Int,
+    dynamicPlaced: Boolean,
+    onDismiss: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val channels = listOf(
+        io.github.dragjon.eigentone.dsp.FilterChannel.BOTH to stringResource(R.string.ui_channel_both),
+        io.github.dragjon.eigentone.dsp.FilterChannel.LEFT to stringResource(R.string.ui_channel_left),
+        io.github.dragjon.eigentone.dsp.FilterChannel.RIGHT to stringResource(R.string.ui_channel_right),
+    )
+    val slopes = Eq.SLOPES.map { it to stringResource(R.string.ui_slope_option, it) }
+    MotionDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Palette.Tooltip,
+        title = { Text(stringResource(R.string.ui_filter_of, place + 1, count)) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.ui_enabled), style = MaterialTheme.typography.bodyLarge, color = Palette.Text, modifier = Modifier.weight(1f))
+                    Switch(checked = filter.enabled, onCheckedChange = { on ->
+                        updateFilter(filter.id) { it.copy(enabled = on) }
+                        Repo.commit()
+                    })
+                }
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(stringResource(R.string.ui_channel), style = MaterialTheme.typography.bodyLarge, color = Palette.Text, modifier = Modifier.weight(1f))
+                    EqDropdownField(
+                        value = filter.channel,
+                        options = channels,
+                        onPick = { channel ->
+                            updateFilter(filter.id) { it.copy(channel = channel) }
+                            Repo.commit()
+                        },
+                        modifier = Modifier.widthIn(min = 120.dp, max = 160.dp),
+                        contentDescription = stringResource(R.string.ui_channel),
+                    )
+                }
+                if (filter.type.hasSlope) {
+                    val slope = Eq.slopeOf(filter)
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.ui_slope), style = MaterialTheme.typography.bodyLarge, color = Palette.Text, modifier = Modifier.weight(1f))
+                        EqDropdownField(
+                            value = slope,
+                            options = slopes,
+                            onPick = { option ->
+                                updateFilter(filter.id) { it.copy(slope = option) }
+                                Repo.commit()
+                            },
+                            modifier = Modifier.widthIn(min = 120.dp, max = 160.dp),
+                            contentDescription = stringResource(R.string.ui_slope),
+                        )
+                    }
+                }
+                if (filter.canBeDynamic) {
+                    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(R.string.ui_dynamic), style = MaterialTheme.typography.bodyLarge, color = Palette.Text, modifier = Modifier.weight(1f))
+                        Switch(checked = filter.dynamic != null, onCheckedChange = { on ->
+                            updateFilter(filter.id) { it.copy(dynamic = if (on) it.dynamic ?: io.github.dragjon.eigentone.dsp.FilterDynamics() else null) }
+                            Repo.commit()
+                        })
+                    }
+                    val dynamic = filter.dynamic
+                    if (dynamic == null) {
+                        Text(stringResource(R.string.ui_dynamic_detail), style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                    } else {
+                        if (!dynamicPlaced) {
+                            Text(stringResource(R.string.ui_dynamic_no_room), style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+                        }
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(stringResource(R.string.ui_threshold), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim)
+                                EqNumberField(
+                                    value = dynamic.thresholdDb,
+                                    enabled = true,
+                                    format = { String.format(Locale.US, "%.0f", it) },
+                                    parse = { it.trim().replace(',', '.').toDoubleOrNull() },
+                                    onChange = { v ->
+                                        updateFilter(filter.id) { it.copy(dynamic = dynamic.copy(thresholdDb = kotlin.math.round(v).coerceIn(-60.0, 0.0))) }
+                                    },
+                                    onCommit = Repo::commit,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    description = stringResource(R.string.ui_threshold),
+                                )
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(stringResource(R.string.ui_ratio), style = MaterialTheme.typography.labelSmall, color = Palette.TextDim)
+                                EqNumberField(
+                                    value = dynamic.ratio,
+                                    enabled = true,
+                                    format = { String.format(Locale.US, "%.1f", it) },
+                                    parse = { it.trim().replace(',', '.').toDoubleOrNull() },
+                                    onChange = { v ->
+                                        updateFilter(filter.id) { it.copy(dynamic = dynamic.copy(ratio = kotlin.math.round(v * 2.0) / 2.0).let { d -> d.copy(ratio = d.ratio.coerceIn(1.0, 10.0)) }) }
+                                    },
+                                    onCommit = Repo::commit,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    description = stringResource(R.string.ui_ratio),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.ui_close)) } },
+        dismissButton = {
+            TextButton(onClick = onDelete) { Text(stringResource(R.string.ui_delete_filter), color = Palette.Danger) }
+        },
+    )
+}
 
-private fun qFromPosition(t: Float): Double = Eq.MIN_Q * (Eq.MAX_Q / Eq.MIN_Q).pow(t.toDouble())
+private fun formatFreqField(hz: Double): String =
+    if (kotlin.math.abs(hz - kotlin.math.round(hz)) < 0.01) kotlin.math.round(hz).toInt().toString() else String.format(Locale.US, "%.1f", hz)
+
+private fun parseFreqField(text: String): Double? {
+    val clean = text.trim().lowercase().replace(",", ".")
+    if (clean.isEmpty()) return null
+    val factor = if (clean.endsWith("khz")) 1000.0 else if (clean.endsWith("k")) 1000.0 else 1.0
+    val number = clean.removeSuffix("khz").removeSuffix("k").trim().toDoubleOrNull() ?: return null
+    val hz = number * factor
+    return if (hz > 0.0) hz else null
+}
+
+private fun formatGainField(db: Double): String =
+    if (kotlin.math.abs(db) < 0.05) "0.0" else String.format(Locale.US, "%.1f", db)
+
+private fun formatQField(q: Double): String = String.format(Locale.US, "%.2f", q)
 
 private fun formatHz(hz: Double): String =
     if (hz >= 1000) String.format(Locale.US, "%.2f kHz", hz / 1000) else String.format(Locale.US, "%.0f Hz", hz)
@@ -2700,24 +2855,13 @@ private fun ToneSlider(title: String, tip: Tip, value: Double, saved: Double = 0
 
 @Composable
 private fun SpaceSection(state: AppState, saved: Tone?) {
-    val openEffect = LocalOpenEffect.current
     val status by Repo.status.collectAsStateWithLifecycle()
     val systemSpatialAudio = rememberSystemSpatialAudio()
-    val shell by MonoSwitch.status.collectAsStateWithLifecycle()
     val width = state.current.tone.surround
     val spaceParts = buildList {
         val surround = state.current.tone.surround
         if (surround > 0.0) {
             add(stringResource(if (state.phoneSurround) R.string.help_surround_title else R.string.help_stereo_width_title) + " " + formatPercent(surround))
-        }
-        if (state.current.tone.crossfeed >= io.github.dragjon.eigentone.data.Crossfeed.OFF) {
-            add(stringResource(R.string.ui_crossfeed) + " " + formatPercent(state.current.tone.crossfeed))
-        }
-        if (state.current.tone.studio.isNotEmpty() && state.current.tone.studioMix >= io.github.dragjon.eigentone.data.Studio.OFF) {
-            add(stringResource(R.string.ui_studio) + " " + formatPercent(state.current.tone.studioMix))
-        }
-        if (state.current.tone.mono >= Mono.OFF) {
-            add(stringResource(R.string.help_mono_title) + " " + if (Mono.full(state.current.tone.mono)) stringResource(R.string.ui_mono_full).lowercase() else formatPercent(state.current.tone.mono))
         }
         if (state.current.tone.reverb != ReverbRoom.OFF) add(stringResource(R.string.ui_reverb) + " " + stringResource(reverbName(state.current.tone.reverb)).lowercase())
     }
@@ -2731,7 +2875,6 @@ private fun SpaceSection(state: AppState, saved: Tone?) {
             WordSegments(
                 labels = listOf(
                     stringResource(R.string.ui_width_kind_gentle),
-                    stringResource(R.string.ui_width_kind_real),
                     stringResource(R.string.ui_width_kind_surround),
                 ),
                 selected = WidthKind.entries.indexOf(kind),
@@ -2742,8 +2885,6 @@ private fun SpaceSection(state: AppState, saved: Tone?) {
                 },
             )
         }
-        // Real, chosen while shell access isn't running: gentle stands in, and starting it is one tap away.
-        val realWaiting = kind == WidthKind.REAL && !shell.realWidth && !shell.stageReady
         SliderSetting(
             title = stringResource(if (kind == WidthKind.PHONE) R.string.help_surround_title else R.string.help_stereo_width_title),
             tip = if (kind == WidthKind.PHONE) Help.surround else Help.stereoWidth,
@@ -2754,146 +2895,17 @@ private fun SpaceSection(state: AppState, saved: Tone?) {
             detail = when {
                 kind == WidthKind.PHONE && status.spatialError != null -> status.spatialError
                 width > 0.0 && systemSpatialAudio -> stringResource(R.string.ui_android_s_own_spatial_audio_is)
-                kind != WidthKind.REAL -> null
-                shell.realWidth -> stringResource(R.string.ui_width_real)
-                shell.widthError != null && width > 0.0 -> stringResource(R.string.ui_width_failed, shell.widthError.orEmpty())
-                realWaiting -> stringResource(R.string.ui_width_gentle)
-                else -> stringResource(R.string.ui_uses_shell)
-            }?.let { if (kind == WidthKind.REAL) shellDetail(it) else it },
+                else -> null
+            },
             onChange = { v -> Repo.editTone { it.copy(surround = if (v < 0.02f) 0.0 else v.toDouble()) } },
             onFinished = Repo::commit,
             resetTo = (saved?.surround ?: 0.0).toFloat(),
-            // Every setting that needs shell access links to it, as Mono does (user decision).
-            onOpen = if (kind == WidthKind.REAL) { { openEffect("Shell") } } else null,
-            openLabel = stringResource(R.string.ui_open_shell_access),
         )
         }
         }
-        // Grouped by what they do, rather than loose rows between groups (user feedback): mixing left and right,
-        // then the room around the sound.
         RowGroup {
-            Column(Modifier.fillMaxWidth().focusRow("Crossfeed")) { CrossfeedRow(state, saved) }
-            Column(Modifier.fillMaxWidth().focusRow("Mono")) { MonoRow(state, saved) }
-        }
-        RowGroup {
-            Column(Modifier.fillMaxWidth().focusRow("Studio")) { StudioRows(state, saved) }
             Column(Modifier.fillMaxWidth().focusRow("Reverb")) { ReverbRow(state, status, saved) }
         }
-    }
-}
-
-/** Crossfeed for headphones, through shell access, which mixes the channels as Android's effects can't. */
-@Composable
-private fun CrossfeedRow(state: AppState, saved: Tone?) {
-    val shell by MonoSwitch.status.collectAsStateWithLifecycle()
-    val output by Repo.output.collectAsStateWithLifecycle()
-    val openEffect = LocalOpenEffect.current
-    val chosen = state.current.tone.crossfeed
-    val on = chosen >= io.github.dragjon.eigentone.data.Crossfeed.OFF
-    val ready = shell.stageReady
-    val detail = when {
-        !on -> stringResource(R.string.ui_crossfeed_off_detail)
-        !ready -> stringResource(R.string.ui_crossfeed_needs_shell)
-        shell.crossfeedWanted <= 0.0 -> stringResource(if (Mono.full(state.current.tone.mono)) R.string.ui_crossfeed_mono else R.string.ui_mono_paused)
-        shell.crossfeeding > 0.0 && output.key == "speaker" -> stringResource(R.string.ui_crossfeed_speaker)
-        shell.crossfeeding > 0.0 -> stringResource(R.string.ui_crossfeed_on)
-        shell.crossfeedError != null -> stringResource(R.string.ui_crossfeed_failed, shell.crossfeedError.orEmpty())
-        else -> stringResource(R.string.ui_uses_shell)
-    }
-    SliderSetting(
-        title = stringResource(R.string.ui_crossfeed),
-        tip = Help.crossfeed,
-        readout = if (!on) stringResource(R.string.ui_mode_off) else formatPercent(chosen),
-        value = chosen.toFloat(),
-        range = 0f..1f,
-        default = 0f,
-        detail = shellDetail(detail),
-        onChange = { v -> Repo.editTone { it.copy(crossfeed = if (v < 0.02f) 0.0 else v.toDouble()) } },
-        onFinished = Repo::commit,
-        resetTo = (saved?.crossfeed ?: 0.0).toFloat(),
-        onOpen = { openEffect("Shell") },
-        openLabel = stringResource(R.string.ui_open_shell_access),
-    )
-}
-
-/**
- * Mono and blending. Full mono switches Android's Mono audio, and anything between blends media as the shell. Both
- * need shell access, so this says how far that is from ready, with one row for the next step.
- */
-@Composable
-private fun MonoRow(state: AppState, saved: Tone?) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val mono by MonoSwitch.status.collectAsStateWithLifecycle()
-    val openEffect = LocalOpenEffect.current
-    val shell by io.github.dragjon.eigentone.adb.ShellHelper.status.collectAsStateWithLifecycle()
-    // Shell access is set up in Settings or the Shizuku app, so coming back here is when something may have changed.
-    LifecycleResumeEffect(Unit) {
-        MonoSwitch.refresh()
-        onPauseOrDispose { }
-    }
-    val chosen = state.current.tone.mono
-    val access = mono.access
-    val on = chosen >= Mono.OFF
-    val full = Mono.full(chosen)
-    val detail = when {
-        mono.leftOn -> stringResource(R.string.ui_mono_left_on)
-        !on -> stringResource(R.string.ui_mono_off_detail)
-        access == MonoSwitch.Access.NONE -> stringResource(R.string.ui_mono_needs_access)
-        // The stage runs in Eigentone once it holds the permission, so a stopped helper only matters before that.
-        access == MonoSwitch.Access.HELPER_STOPPED && !mono.stageReady -> when {
-            shell.state == io.github.dragjon.eigentone.adb.ShellHelper.State.STARTING -> stringResource(R.string.ui_shell_starting)
-            else -> stringResource(R.string.ui_mono_helper_stopped)
-        }
-        access == MonoSwitch.Access.SHIZUKU_NOT_RUNNING -> stringResource(R.string.ui_mono_not_running)
-        access == MonoSwitch.Access.SHIZUKU_NOT_ALLOWED -> stringResource(R.string.ui_mono_not_allowed)
-        access == MonoSwitch.Access.SHIZUKU_DENIED -> stringResource(R.string.ui_mono_denied)
-        mono.wanted <= 0.0 -> stringResource(R.string.ui_mono_paused)
-        full && mono.isOn && !mono.owned -> stringResource(R.string.ui_mono_already_on)
-        mono.blending > 0.0 -> stringResource(R.string.ui_mono_blending)
-        else -> stringResource(R.string.ui_mono_blend_failed, mono.blendError ?: "")
-    }
-    SliderSetting(
-        title = stringResource(R.string.help_mono_title),
-        tip = Help.mono,
-        readout = when {
-            !on -> stringResource(R.string.ui_mode_off)
-            full -> stringResource(R.string.ui_mono_full)
-            else -> formatPercent(chosen)
-        },
-        value = chosen.toFloat(),
-        range = 0f..1f,
-        default = 0f,
-        detail = shellDetail(detail),
-        // Snapped at both ends, so off and full mono are easy to land on.
-        onChange = { v -> Repo.editTone { it.copy(mono = if (v < 0.02f) 0.0 else if (v > 0.98f) 1.0 else v.toDouble()) } },
-        onFinished = {
-            Repo.commit()
-            if (access == MonoSwitch.Access.SHIZUKU_NOT_ALLOWED && state.current.tone.mono > 0.0) MonoSwitch.requestShizukuAccess()
-        },
-        resetTo = (saved?.mono ?: 0.0).toFloat(),
-        onOpen = { openEffect("Shell") },
-        openLabel = stringResource(R.string.ui_open_shell_access),
-    )
-    fun open(intent: Intent?) {
-        if (intent != null) runCatching { context.startActivity(intent) }
-    }
-    when {
-        mono.leftOn -> ActionRow(stringResource(R.string.ui_mono_open_accessibility), Help.mono) {
-            open(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        }
-        !on -> Unit
-        access == MonoSwitch.Access.NONE -> ActionRow(stringResource(R.string.ui_shell_set_up), Help.shellAccess) {
-            beginShellPairing(context)
-        }
-        access == MonoSwitch.Access.HELPER_STOPPED -> ActionRow(stringResource(R.string.ui_shell_start), Help.shellAccess, opens = false, actionIcon = androidx.compose.ui.graphics.vector.rememberVectorPainter(androidx.compose.material.icons.Icons.Filled.PlayArrow)) {
-            scope.launch { if (!io.github.dragjon.eigentone.adb.ShellHelper.start()) openWirelessDebugging(context) }
-        }
-        access == MonoSwitch.Access.SHIZUKU_NOT_ALLOWED -> ActionRow(stringResource(R.string.ui_mono_allow), Help.mono, opens = false) {
-            MonoSwitch.requestShizukuAccess()
-        }
-        access == MonoSwitch.Access.SHIZUKU_NOT_RUNNING || access == MonoSwitch.Access.SHIZUKU_DENIED ->
-            ActionRow(stringResource(R.string.ui_mono_open_shizuku), Help.mono) { open(MonoSwitch.shizukuLaunchIntent(context)) }
     }
 }
 
@@ -2902,7 +2914,6 @@ private fun MonoRow(state: AppState, saved: Tone?) {
 @Composable
 private fun BalanceRow(state: AppState, output: io.github.dragjon.eigentone.data.OutputInfo) {
     val balance = state.balanceFor(output.key)
-    val shell by MonoSwitch.status.collectAsStateWithLifecycle()
     SliderSetting(
         title = stringResource(R.string.ui_balance),
         tip = Help.balance,
@@ -2916,13 +2927,7 @@ private fun BalanceRow(state: AppState, output: io.github.dragjon.eigentone.data
         default = 0f,
         origin = 0f,
         // Each output keeps its own, as headphones that play louder on one side need it and nothing else does.
-        detail = when {
-            shell.balanceLeftOn -> stringResource(R.string.ui_balance_left_on)
-            shell.trueBalance -> stringResource(R.string.ui_balance_true, output.label)
-            !shell.balanceOwned && kotlin.math.abs(shell.balanceNow) > io.github.dragjon.eigentone.data.TrueBalance.SAME ->
-                stringResource(R.string.ui_balance_android_set, output.label)
-            else -> stringResource(R.string.ui_balance_for_output, output.label)
-        },
+        detail = stringResource(R.string.ui_balance_for_output, output.label),
         onChange = { v ->
             Repo.update { it.withLegacyBalanceMovedTo(output).let { s -> s.copy(balances = s.balances + (output.key to v.toDouble())) } }
         },
@@ -2935,7 +2940,6 @@ private fun BalanceRow(state: AppState, output: io.github.dragjon.eigentone.data
 private fun ReverbRow(state: AppState, status: EngineStatus, saved: Tone?) {
     val context = LocalContext.current
     val chosen = state.current.tone.reverb
-    val openEffect = LocalOpenEffect.current
     SettingBlock(header = true) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.ui_reverb), style = MaterialTheme.typography.bodyLarge, color = Palette.Text)
@@ -2960,25 +2964,14 @@ private fun ReverbRow(state: AppState, status: EngineStatus, saved: Tone?) {
             }
         }
         fun names(packages: List<String>) = packages.joinToString { appLabel(context, it) }
-        val shell by MonoSwitch.status.collectAsStateWithLifecycle()
-        val shellReady = shell.stageReady
-        // It reaches every app through shell access, so it links there as every such setting does (user decision).
-        DetailWithOpen(
-            shellDetail(note = R.string.ui_reverb_shell_note, detail = when {
-                status.reverbEveryApp -> stringResource(R.string.ui_reverb_every_app)
-                !state.enabled -> stringResource(R.string.ui_reverb_detail_off)
-                chosen != ReverbRoom.OFF && shell.reverbError != null ->
-                    stringResource(R.string.ui_reverb_every_app_failed, shell.reverbError.orEmpty())
-                chosen == ReverbRoom.OFF && shellReady -> stringResource(R.string.ui_reverb_detail_shell)
-                status.reverbApps.isNotEmpty() -> stringResource(R.string.ui_reverb_reaching, names(status.reverbApps))
-                chosen != ReverbRoom.OFF -> stringResource(R.string.ui_reverb_waiting)
-                status.announcedApps.isNotEmpty() -> stringResource(R.string.ui_reverb_can_reach, names(status.announcedApps))
-                else -> stringResource(R.string.ui_reverb_detail_off)
-            }),
-            onOpen = { openEffect("Shell") },
-            openLabel = stringResource(R.string.ui_open_shell_access),
-            modifier = Modifier.padding(top = 8.dp),
-        )
+        val detail = when {
+            !state.enabled -> stringResource(R.string.ui_reverb_detail_off)
+            status.reverbApps.isNotEmpty() -> stringResource(R.string.ui_reverb_reaching, names(status.reverbApps))
+            chosen != ReverbRoom.OFF -> stringResource(R.string.ui_reverb_waiting)
+            status.announcedApps.isNotEmpty() -> stringResource(R.string.ui_reverb_can_reach, names(status.announcedApps))
+            else -> stringResource(R.string.ui_reverb_detail_off)
+        }
+        Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim, modifier = Modifier.padding(top = 8.dp))
     }
     // Inset like every other slider, rather than twice over inside the chips' column.
     if (chosen != ReverbRoom.OFF) {
@@ -3533,8 +3526,6 @@ private fun HeadphonesTab(state: AppState) {
     }
 
     OutputSection(state, output.key, output.label)
-
-    BluetoothCodecSection(state, output.key)
 
     SettingsSection(stringResource(R.string.ui_your_ears)) {
         // Balance is about the ears too, and belongs to the device, so it's here on every output (user decision).
@@ -4245,7 +4236,7 @@ private fun SaveDialog(
 
 @SuppressLint("BatteryLife")
 @Composable
-private fun SystemTab(state: AppState, status: EngineStatus) {
+private fun SystemTab(state: AppState, status: EngineStatus, onBack: () -> Unit) {
     val context = LocalContext.current
     val output by Repo.output.collectAsStateWithLifecycle()
     var exempt by remember { mutableStateOf(true) }
@@ -4260,14 +4251,16 @@ private fun SystemTab(state: AppState, status: EngineStatus) {
     val appVersion = remember {
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
     }
-    Row(Modifier.padding(horizontal = 4.dp)) {
+    Row(Modifier.padding(horizontal = 4.dp).heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onBack) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.ui_back), tint = Palette.Text)
+        }
         Text(
             stringResource(R.string.ui_tab_system),
             // A size above the groups' headings, so the page's own title stays above them.
             style = MaterialTheme.typography.headlineSmall,
             color = Palette.Text,
-            // Fills the row, so the version sits at the right end (tester feedback).
-            modifier = Modifier.alignByBaseline().weight(1f),
+            modifier = Modifier.weight(1f),
         )
         if (appVersion.isNotEmpty()) {
             Text(
@@ -4275,7 +4268,7 @@ private fun SystemTab(state: AppState, status: EngineStatus) {
                 style = Readout.copy(fontSize = MaterialTheme.typography.labelMedium.fontSize),
                 color = Palette.TextDim,
                 maxLines = 1,
-                modifier = Modifier.alignByBaseline().padding(start = 8.dp, end = 12.dp),
+                modifier = Modifier.padding(start = 8.dp, end = 12.dp),
             )
         }
     }
@@ -4288,27 +4281,10 @@ private fun SystemTab(state: AppState, status: EngineStatus) {
 
     SettingsGroup(stringResource(R.string.ui_group_apps))
 
-    AppVolumesSection(state)
+    PlayingAppAccessSection()
     LeaveAloneSection(state)
-    // App-wide, not part of any preset, so they live with the other settings for kinds of app rather than among the
-    // effects they skip, or inside Shell access, where they read as part of setting it up (user report).
-    // Every section on this tab folds, showing what's inside, so none stands open among the rest (user report).
-    SettingsSection(stringResource(R.string.ui_video_and_games), contents = stringResource(R.string.ui_fold_video_and_games)) {
-        SwitchSetting(
-            title = stringResource(R.string.ui_video_in_sync),
-            tip = Help.videoInSync,
-            checked = state.videoInSync,
-            detail = stringResource(if (state.videoInSync) R.string.ui_video_in_sync_on else R.string.ui_video_in_sync_off),
-        ) { on -> Repo.update { it.copy(videoInSync = on) } }
-        RowDivider()
-        SwitchSetting(
-            title = stringResource(R.string.ui_games_in_sync),
-            tip = Help.gamesInSync,
-            checked = state.gamesInSync,
-            detail = stringResource(if (state.gamesInSync) R.string.ui_games_in_sync_on else R.string.ui_games_in_sync_off),
-        ) { on -> Repo.update { it.copy(gamesInSync = on) } }
-        RowDivider()
-        // With the sync switches, as all three are about delay, where someone with a lagging video looks (user request).
+    // App-wide, not part of any preset, so they live with the other settings for kinds of app.
+    SettingsSection(stringResource(R.string.ui_low_latency_title), contents = stringResource(R.string.ui_fold_low_latency)) {
         SwitchSetting(stringResource(R.string.ui_low_latency), Help.lowLatency, state.lowLatency) { on ->
             Repo.update { it.copy(lowLatency = on) }
         }
@@ -4368,7 +4344,6 @@ private fun SystemTab(state: AppState, status: EngineStatus) {
 
 
     SettingsGroup(stringResource(R.string.ui_group_setup))
-    ShellAccessSection()
 
     SettingsSection(stringResource(R.string.ui_engine), tip = Help.power, contents = stringResource(R.string.ui_fold_engine)) {
         if (Disclosure.engine(state)) {

@@ -243,74 +243,56 @@ fun appLabel(context: Context, packageName: String): String = runCatching {
 }.getOrDefault(packageName)
 
 /**
- * The way past Android's restricted setting, all at once: what blocks it, then both steps, each with a button to its
- * screen. Xiaomi's App info has Allow restricted settings as the last row of the page, where stock Android puts it
- * under ⋮ (seen on a Redmi Note 12).
+ * Explains how to grant playing-app access with ADB, with the command ready to copy.
  */
 @Composable
-fun RestrictedAccessSteps() {
+fun PlayingAppGrantBlock(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    val xiaomi = android.os.Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true)
-    // One panel, set apart from the explanation above it, with each step a row that opens its own screen, so the
-    // steps read as a short list rather than a wall of text and buttons (user report: cluttered).
-    Column(
-        Modifier
-            .fillMaxWidth()
-            .clip(PanelShape)
-            .background(Palette.Surface)
-            .padding(vertical = 12.dp),
-    ) {
+    val command = remember(context) { MediaWatcher.grantCommand(context) }
+    var copied by remember { mutableStateOf(false) }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            stringResource(R.string.ui_media_restricted),
+            stringResource(R.string.ui_playing_app_access_missing),
             style = MaterialTheme.typography.bodyMedium,
             color = Palette.Text,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
-        RestrictedStep(
-            1,
-            stringResource(R.string.ui_media_restricted_step1),
-            stringResource(if (xiaomi) R.string.ui_media_restricted_where_xiaomi else R.string.ui_media_restricted_where),
-        ) { context.startActivity(MediaWatcher.appInfoIntent(context)) }
-        RestrictedStep(2, stringResource(R.string.ui_media_restricted_step2), stringResource(R.string.ui_media_restricted_step2_where)) {
-            context.startActivity(MediaWatcher.accessIntent())
-        }
         Text(
-            stringResource(R.string.ui_media_restricted_missing),
-            style = MaterialTheme.typography.bodySmall,
+            stringResource(R.string.ui_playing_app_access_body),
+            style = MaterialTheme.typography.bodyMedium,
             color = Palette.TextDim,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
+        Text(command, style = Readout, color = Palette.Text)
+        FilledTonalButton(
+            onClick = {
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                clipboard?.setPrimaryClip(ClipData.newPlainText("Eigentone", command))
+                copied = true
+            },
+            modifier = Modifier.heightIn(min = 48.dp),
+        ) { Text(stringResource(if (copied) R.string.ui_command_copied else R.string.ui_copy_command)) }
     }
 }
 
+/** Settings row showing whether playing-app access is granted, and how to grant it. */
 @Composable
-private fun RestrictedStep(number: Int, title: String, detail: String, onClick: () -> Unit) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .heightIn(min = 56.dp)
-            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            Modifier
-                .size(26.dp)
-                .clip(androidx.compose.foundation.shape.CircleShape)
-                .background(Palette.LitFill),
-            contentAlignment = Alignment.Center,
-        ) { Text(number.toString(), style = MaterialTheme.typography.labelLarge, color = Palette.OnLit) }
-        Spacer(Modifier.width(14.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyMedium, color = Palette.Text)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
+fun PlayingAppAccessSection() {
+    val context = LocalContext.current
+    var allowed by remember { mutableStateOf(MediaWatcher.isAllowed(context)) }
+    LifecycleResumeEffect(Unit) {
+        allowed = MediaWatcher.isAllowed(context)
+        onPauseOrDispose { }
+    }
+    SettingsSection(stringResource(R.string.ui_playing_app_access)) {
+        if (allowed) {
+            Text(
+                stringResource(R.string.ui_playing_app_access_granted),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Palette.TextDim,
+                modifier = Modifier.padding(16.dp),
+            )
+        } else {
+            PlayingAppGrantBlock(Modifier.padding(16.dp))
         }
-        Icon(
-            Icons.AutoMirrored.Filled.KeyboardArrowRight,
-            contentDescription = null,
-            tint = Palette.TextDim,
-            modifier = Modifier.padding(start = 8.dp).size(20.dp),
-        )
     }
 }
 
@@ -319,25 +301,15 @@ private fun RestrictedStep(number: Int, title: String, detail: String, onClick: 
 fun PerAppSection(state: AppState) {
     val context = LocalContext.current
     var allowed by remember { mutableStateOf(MediaWatcher.isAllowed(context)) }
-    var restricted by remember { mutableStateOf(MediaWatcher.restricted(context)) }
     LifecycleResumeEffect(Unit) {
         allowed = MediaWatcher.isAllowed(context)
-        restricted = MediaWatcher.restricted(context)
         onPauseOrDispose { }
     }
     val playing by Repo.playingApp.collectAsStateWithLifecycle()
 
     SettingsSection(stringResource(R.string.ui_per_app_presets), tip = Help.perApp) {
-        if (!allowed && restricted) {
-            SettingBlock { RestrictedAccessSteps() }
-            return@SettingsSection
-        }
         if (!allowed) {
-            ActionRow(
-                stringResource(R.string.ui_allow_per_app_presets),
-                Help.perAppAccess,
-                detail = stringResource(R.string.ui_android_lists_this_under_notification_ac),
-            ) { context.startActivity(MediaWatcher.accessIntent()) }
+            PlayingAppGrantBlock(Modifier.padding(16.dp))
             return@SettingsSection
         }
         // Each app's preset is chosen from the list, as a device's is, without changing the sound in use. Making the

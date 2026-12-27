@@ -691,19 +691,12 @@ private const val HARMFUL_INSET_DP = 6
 /** Room under the bars for the frequencies, below the shaded range's bottom edge. */
 private const val FREQ_LABEL_SPACE_DP = 26
 
-/** Where the phone's volume comes from: the finer step through shell access, or Android's whole steps. */
+/** The phone's volume step, as Android reports it. */
 @Composable
 private fun volumeSource(): String {
     val context = androidx.compose.ui.platform.LocalContext.current
     val audio = remember { context.getSystemService(android.media.AudioManager::class.java) }
-    val reading by io.github.dragjon.eigentone.engine.MonoSwitch.volume.collectAsStateWithLifecycle()
     val index = audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC)
     val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
-    val fresh = reading?.takeIf { it.index == index && it.max == max }
-    val step = if (fresh?.fine != null) {
-        stringResource(R.string.ui_safe_volume_fine, String.format(java.util.Locale.getDefault(), "%.1f", fresh.position), max)
-    } else {
-        stringResource(R.string.ui_safe_volume_coarse, index, max)
-    }
-    return if (fresh?.absolute == true) step + "\n\n" + stringResource(R.string.ui_safe_volume_absolute) else step
+    return stringResource(R.string.ui_safe_volume_coarse, index, max)
 }

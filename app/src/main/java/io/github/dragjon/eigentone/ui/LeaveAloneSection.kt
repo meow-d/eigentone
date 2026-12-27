@@ -1,6 +1,16 @@
 package io.github.dragjon.eigentone.ui
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -14,7 +24,6 @@ import io.github.dragjon.eigentone.R
 import io.github.dragjon.eigentone.data.AppState
 import io.github.dragjon.eigentone.data.Repo
 import io.github.dragjon.eigentone.engine.MediaWatcher
-import io.github.dragjon.eigentone.engine.MonoSwitch
 
 /** The app being left alone now, or null. None during a comparison, which is heard whichever app plays. */
 @Composable
@@ -26,36 +35,24 @@ fun leftAloneNow(): String? {
 
 /**
  * Apps Eigentone steps aside for. In Settings rather than with the presets, as it's for whichever preset is in use
- * (user decision). Needs to know which app is playing, through notification access or shell access.
+ * (user decision). Needs playing-app access to know which app is playing.
  */
 @Composable
 fun LeaveAloneSection(state: AppState) {
     val context = LocalContext.current
     var allowed by remember { mutableStateOf(MediaWatcher.isAllowed(context)) }
-    var restricted by remember { mutableStateOf(MediaWatcher.restricted(context)) }
     LifecycleResumeEffect(Unit) {
         allowed = MediaWatcher.isAllowed(context)
-        restricted = MediaWatcher.restricted(context)
         onPauseOrDispose { }
     }
-    val shell by MonoSwitch.status.collectAsStateWithLifecycle()
     val left = leftAloneNow()
     val snackScope = LocalSnackScope.current
     val snackbar = LocalSnackbar.current
     var adding by remember { mutableStateOf(false) }
-    val known = allowed || shell.stageReady
 
     SettingsSection(stringResource(R.string.ui_leave_alone), contents = stringResource(R.string.ui_fold_leave_alone)) {
-        if (!known) {
-            if (restricted) {
-                SettingBlock { RestrictedAccessSteps() }
-            } else {
-                ActionRow(
-                    stringResource(R.string.ui_leave_alone_allow),
-                    Help.perAppAccess,
-                    detail = stringResource(R.string.ui_android_lists_this_under_notification_ac),
-                ) { context.startActivity(MediaWatcher.accessIntent()) }
-            }
+        if (!allowed) {
+            PlayingAppGrantBlock(Modifier.padding(16.dp))
             RowDivider()
         }
         // Listed without access too, so they can still be removed.
@@ -81,20 +78,45 @@ fun LeaveAloneSection(state: AppState) {
         ActionRow(
             stringResource(R.string.ui_leave_alone_add),
             Help.leaveAlone,
-            detail = stringResource(
-                when {
-                    !known -> R.string.ui_leave_alone_needs_access
-                    !shell.stageReady -> R.string.ui_leave_alone_detail_no_shell
-                    else -> R.string.ui_leave_alone_detail
-                },
-            ),
-            enabled = known,
+            detail = stringResource(if (allowed) R.string.ui_leave_alone_detail else R.string.ui_leave_alone_needs_access),
+            enabled = allowed,
         ) { adding = true }
     }
     if (adding) {
         AppPicker(stringResource(R.string.ui_leave_alone_choose), state.leaveAlone + context.packageName, onDismiss = { adding = false }) { pkg ->
             adding = false
             Repo.setLeftAlone(pkg, true)
+        }
+    }
+}
+
+/** An app and what's been done for it, with a button at its end. */
+@Composable
+internal fun AppRow(
+    label: String,
+    value: String,
+    buttonIcon: androidx.compose.ui.graphics.painter.Painter,
+    buttonLabel: String,
+    onButton: () -> Unit,
+) {
+    androidx.compose.foundation.layout.Row(
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .padding(start = 16.dp, end = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = Palette.Text,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(value, style = Readout, color = Palette.TextDim)
+        androidx.compose.material3.IconButton(onClick = onButton) {
+            androidx.compose.material3.Icon(buttonIcon, contentDescription = buttonLabel, tint = Palette.TextDim)
         }
     }
 }

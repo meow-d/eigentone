@@ -20,14 +20,14 @@ class StateReaderTest {
     private fun preset(n: Int) = Preset(
         "user:$n", "Mine $n", preampDb = -n.toDouble(),
         filters = listOf(Filter(1, FilterType.BELL, 1000.0, 3.0, 1.0), Filter(2, FilterType.BELL, 4000.0 + n, -2.0, 2.0)),
-        tone = Tone(bassDb = n.toDouble(), mono = 0.5, crossfeed = 0.3, importedCurve = listOf()),
+        tone = Tone(bassDb = n.toDouble(), surround = 0.4, reverbAmount = 0.3, importedCurve = listOf()),
         folder = "Folder",
     )
 
     private val state = AppState(
         enabled = true, current = preset(1), presets = listOf(preset(1), preset(2), preset(3)),
         outputProfiles = mapOf("bt:one" to "user:1", "speaker" to "user:2"), appProfiles = mapOf("a.b" to "user:3"),
-        favorites = setOf("user:2"), appVolumes = mapOf("a.b" to 0.5, "c.d" to 0.7), leaveAlone = setOf("e.f"),
+        favorites = setOf("user:2"), leaveAlone = setOf("e.f"),
         earCorrections = mapOf("bt:one" to EarCorrection()),
     )
 
@@ -82,7 +82,7 @@ class StateReaderTest {
             }
             if (path[0] != Key("enabled")) assertTrue("$path", got.enabled)
             if (path[0] != Key("outputProfiles")) assertEquals("$path", state.outputProfiles, got.outputProfiles)
-            if (path[0] != Key("appVolumes")) assertEquals("$path", state.appVolumes, got.appVolumes)
+            if (path[0] != Key("leaveAlone")) assertEquals("$path", state.leaveAlone, got.leaveAlone)
         }
     }
 
@@ -92,13 +92,13 @@ class StateReaderTest {
         var text: JsonElement = root
         for (i in 0..2) {
             text = put(text, listOf(Key("presets"), At(i), Key("tone"), Key("bassDb")), bad)
-            text = put(text, listOf(Key("presets"), At(i), Key("tone"), Key("crossfeed")), bad)
+            text = put(text, listOf(Key("presets"), At(i), Key("tone"), Key("reverbAmount")), bad)
         }
         text = put(text, listOf(Key("current"), Key("tone"), Key("bassDb")), bad)
         val read = StateReader.read(text.toString(), json)!!
-        assertEquals(state.presets.map { it.copy(tone = it.tone.copy(bassDb = 0.0, crossfeed = 0.0)) }, read.state.presets)
+        assertEquals(state.presets.map { it.copy(tone = it.tone.copy(bassDb = 0.0, reverbAmount = 0.6)) }, read.state.presets)
         assertEquals("Mine 1", read.state.current.name)
-        assertEquals(0.5, read.state.current.tone.mono, 0.0)
+        assertEquals(0.3, read.state.current.tone.reverbAmount, 0.0)
         assertTrue("${read.lost}", "presets[2].tone.bassDb" in read.lost && "current.tone.bassDb" in read.lost)
         assertEquals(7, read.lost.size)
     }
@@ -117,7 +117,7 @@ class StateReaderTest {
     @Test fun aBackupWithABadValueStillRestoresTheRest() {
         val text = BackupCodec.encode(state)
         val backup = json.parseToJsonElement(text)
-        val broken = put(backup, listOf(Key("presets"), At(1), Key("tone"), Key("mono")), JsonObject(emptyMap()))
+        val broken = put(backup, listOf(Key("presets"), At(1), Key("tone"), Key("surround")), JsonObject(emptyMap()))
         assertEquals(3, BackupCodec.decode(broken.toString())!!.presets.size)
         val worse = put(put(backup, listOf(Key("hearings")), JsonPrimitive(4)), listOf(Key("presets"), At(0), Key("name")), JsonArray(emptyList()))
         assertEquals(listOf("user:2", "user:3"), BackupCodec.decode(worse.toString())!!.presets.map { it.id })

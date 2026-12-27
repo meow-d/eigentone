@@ -3,8 +3,6 @@ package io.github.dragjon.eigentone.data
 import io.github.dragjon.eigentone.dsp.Filter
 import io.github.dragjon.eigentone.dsp.FilterType
 import io.github.dragjon.eigentone.dsp.Spectrum
-import io.github.dragjon.eigentone.dsp.StereoStage
-import io.github.dragjon.eigentone.dsp.StudioStream
 import kotlinx.serialization.json.Json
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -201,29 +199,12 @@ class ReviewFixesTest {
     // Sound
 
     @Test
-    fun crossfeedNeverGoesPastFullScale() {
-        val stage = StereoStage(48000)
-        val buffer = FloatArray(48000 * 2) { i -> if (i % 2 == 0) (if ((i / 2 / 60) % 2 == 0) 1f else -1f) else 0f }
-        stage.process(buffer, buffer.size, 0f, 0f, 1f)
-        assertTrue("${buffer.max()}", buffer.all { kotlin.math.abs(it) <= 1f })
-    }
-
-    @Test
     fun aBassCharacterKeepsItsMakeupBesideNightMode() {
         val tamers = Tamers(bass = BassCharacter.SUSTAIN, bassAmount = 8.0)
         val night = Dynamics.resolve(1.0, 0.0, Compressor(), 0.0)
         val with = Dynamics.plan(night, tamers).first()
         val without = Dynamics.plan(night, Tamers()).first()
         assertTrue(with.band.makeupDb > without.band.makeupDb + 1)
-    }
-
-    @Test
-    fun aStudioThatNeverPlayedLeavesNoThread() {
-        fun threads() = Thread.getAllStackTraces().keys.count { it.name == "studio" && it.isAlive }
-        val before = threads()
-        val long = FloatArray(48000) { if (it == 0) 1f else 0.0001f }
-        repeat(5) { StudioStream(arrayOf(long, long, long, long)) }
-        assertEquals(before, threads())
     }
 
     @Test
@@ -253,15 +234,4 @@ class ReviewFixesTest {
         assertTrue(marks(SidePick.SECOND, SidePick.FIRST).isEmpty())
     }
 
-    /** A helper outlives an update, so commands it doesn't know must come with a new version, which replaces it. */
-    @Test
-    fun newHelperCommandsComeWithANewVersion() {
-        val source = java.io.File("src/main/java/io/github/dragjon/eigentone/shell/ShellMain.kt").readText()
-        val commands = Regex("(?m)^ {16}\"([a-z]+)\" ->").findAll(source).map { it.groupValues[1] }.toSortedSet()
-        org.junit.Assert.assertEquals(
-            "The helper's commands changed: raise ShellMain.PROTOCOL, then update this test",
-            "48: appvolume balance blend codec crossfeed hold host latency levels mono ping players quit reverb setup skip stopstage studio volume width",
-            "${io.github.dragjon.eigentone.shell.ShellMain.PROTOCOL}: ${commands.joinToString(" ")}",
-        )
-    }
 }

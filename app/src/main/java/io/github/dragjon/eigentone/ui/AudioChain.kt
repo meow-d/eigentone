@@ -46,20 +46,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.dragjon.eigentone.R
 import io.github.dragjon.eigentone.data.AppState
 import io.github.dragjon.eigentone.data.BassCharacter
-import io.github.dragjon.eigentone.data.BtCodec
 import io.github.dragjon.eigentone.data.Disclosure
 import io.github.dragjon.eigentone.data.Dynamics
-import io.github.dragjon.eigentone.data.Mono
 import io.github.dragjon.eigentone.data.Processing
 import io.github.dragjon.eigentone.data.ReverbRoom
 import io.github.dragjon.eigentone.data.Repo
 import io.github.dragjon.eigentone.data.WidthKind
 import io.github.dragjon.eigentone.data.widthKind
 import io.github.dragjon.eigentone.dsp.Eq
-import io.github.dragjon.eigentone.engine.MonoSwitch
 
 /**
- * Where a feature stands: running on the sound now, set but not running (waiting for shell access, or stood aside
+ * Where a feature stands: running on the sound now, set but not running (waiting for an app to play, or stood aside
  * for another feature), or off. Each is drawn differently as well as coloured, by the Drawn State Rule.
  */
 private enum class Lamp { ON, WAITING, OFF }
@@ -73,8 +70,7 @@ private class Stop(val legend: String, val note: String?, val taps: List<Tap>)
 /**
  * The path the sound takes, drawn as one signal line from the apps down to the output, with every feature tapped off
  * it where it acts. What's running is lit, what's set but waiting is a lit ring, and what's off is a dim ring. Every
- * reading is real: a feature shows as running only when the engine or the shell helper says it is (the True Reading
- * Rule). A tap opens the feature's own setting.
+ * reading is real: a feature shows as running only when the engine says it is (the True Reading Rule). A tap opens the feature's own setting.
  */
 @Composable
 fun AudioChainSection(state: AppState) {
@@ -86,20 +82,15 @@ fun AudioChainSection(state: AppState) {
 @Composable
 private fun AudioChain(state: AppState) {
     val output by Repo.output.collectAsStateWithLifecycle()
-    val shell by MonoSwitch.status.collectAsStateWithLifecycle()
     val engine by Repo.status.collectAsStateWithLifecycle()
     val scheduledNight by Repo.scheduledNight.collectAsStateWithLifecycle()
     val attenuation by Repo.attenuationDb.collectAsStateWithLifecycle()
-    val codec by MonoSwitch.codec.collectAsStateWithLifecycle()
     val open = LocalOpenEffect.current
     val left = leftAloneNow()
     val live = state.enabled && !state.bypass && left == null
     val tone = state.current.tone
-    // The stage's features run while the stage can, through the helper or in Eigentone itself.
-    val ready = shell.stageReady
     val off = stringResource(R.string.ui_mode_off)
     val on = stringResource(R.string.ui_state_on)
-    val needsShell = stringResource(R.string.ui_chain_needs_shell)
     fun pct(v: Double) = formatPercent(v)
 
     /** Running when [running], waiting when only [wanted], else off. Nothing runs while the EQ is off or bypassed. */
@@ -109,34 +100,12 @@ private fun AudioChain(state: AppState) {
         else -> Lamp.WAITING
     }
 
-    /** Why a shell feature that's wanted isn't running. */
-    @Composable
-    fun shellWhy(wanted: Boolean, running: Boolean, error: String?): String? = when {
-        !wanted || running || !live -> null
-        !ready -> needsShell
-        error != null -> stringResource(R.string.ui_chain_failed, error)
-        else -> null
-    }
-
     val stops = buildList {
         // Per app: before anything else, each app's own level and where it goes.
         add(
             Stop(
                 stringResource(R.string.ui_chain_per_app), null,
                 buildList {
-                    val volumes = state.appVolumes.size
-                    add(
-                        Tap(
-                            stringResource(R.string.ui_app_volume),
-                            lamp(volumes > 0 || state.evenOutApps),
-                            when {
-                                state.evenOutApps -> stringResource(R.string.ui_chain_evened)
-                                volumes > 0 -> pluralApps(volumes)
-                                else -> off
-                            },
-                            null, "AppVolume",
-                        ),
-                    )
                     // Shown as off with no apps chosen, as everything else here is (user report).
                     val leaving = left != null && state.enabled
                     add(
@@ -170,69 +139,20 @@ private fun AudioChain(state: AppState) {
             ),
         )
 
-        // Before mixing: the shell stage, then reverb, on each app's sound before Android mixes it.
-        val stageTaps = buildList {
-            val monoWanted = shell.wanted > 0.0
-            val monoRunning = shell.blending > 0.0 || (Mono.full(shell.wanted) && shell.isOn)
-            add(
-                Tap(
-                    stringResource(R.string.ui_chain_mono),
-                    lamp(tone.mono >= Mono.OFF, monoRunning),
-                    when {
-                        tone.mono < Mono.OFF -> off
-                        Mono.full(tone.mono) -> stringResource(R.string.ui_mono_full)
-                        else -> pct(tone.mono)
-                    },
-                    shellWhy(monoWanted, monoRunning, shell.blendError), "Mono",
-                ),
-            )
-            if (state.widthKind == WidthKind.REAL) {
-                add(
-                    Tap(
-                        stringResource(R.string.ui_fx_width), lamp(tone.surround > 0.0, shell.widening > 0.0),
-                        if (tone.surround > 0.0) pct(tone.surround) else off,
-                        shellWhy(shell.widthWanted > 0.0, shell.widening > 0.0, shell.widthError), "Width",
-                    ),
-                )
-            }
-            add(
-                Tap(
-                    stringResource(R.string.ui_crossfeed), lamp(tone.crossfeed >= io.github.dragjon.eigentone.data.Crossfeed.OFF, shell.crossfeeding > 0.0),
-                    if (tone.crossfeed >= io.github.dragjon.eigentone.data.Crossfeed.OFF) pct(tone.crossfeed) else off,
-                    shellWhy(shell.crossfeedWanted > 0.0, shell.crossfeeding > 0.0, shell.crossfeedError), "Crossfeed",
-                ),
-            )
-            val studioSet = tone.studio.isNotEmpty() && tone.studioMix >= io.github.dragjon.eigentone.data.Studio.OFF
-            add(
-                Tap(
-                    stringResource(R.string.ui_studio), lamp(studioSet, shell.studioMix > 0.0),
-                    if (studioSet) pct(tone.studioMix) else off,
-                    shellWhy(shell.studioWanted > 0.0, shell.studioMix > 0.0, shell.studioError), "Studio",
-                ),
-            )
-            val reverbSet = tone.reverb != ReverbRoom.OFF
-            val reverbRunning = engine.reverbEveryApp || engine.reverbApps.isNotEmpty()
-            add(
-                Tap(
-                    stringResource(R.string.ui_reverb), lamp(reverbSet, reverbRunning),
-                    if (reverbSet) "${stringResource(reverbRoomName(tone.reverb))} ${pct(tone.reverbAmount)}" else off,
-                    if (reverbSet && live && !reverbRunning) stringResource(R.string.ui_chain_reverb_waiting) else null,
-                    "Reverb",
-                ),
-            )
-        }
-        val skipped = when {
-            state.videoInSync && state.gamesInSync -> stringResource(R.string.ui_chain_video_games)
-            state.videoInSync -> stringResource(R.string.ui_chain_video)
-            state.gamesInSync -> stringResource(R.string.ui_chain_games)
-            else -> null
-        }
-        val stageInUse = stageTaps.any { it.lamp != Lamp.OFF && it.opens != "Reverb" }
+        // Before mixing: reverb, on each app's sound before Android mixes it.
+        val reverbSet = tone.reverb != ReverbRoom.OFF
+        val reverbRunning = engine.reverbApps.isNotEmpty()
         add(
             Stop(
-                stringResource(R.string.ui_chain_before_mix),
-                if (stageInUse && skipped != null) stringResource(R.string.ui_chain_skipped, skipped) else null,
-                stageTaps,
+                stringResource(R.string.ui_chain_before_mix), null,
+                listOf(
+                    Tap(
+                        stringResource(R.string.ui_reverb), lamp(reverbSet, reverbRunning),
+                        if (reverbSet) " " else off,
+                        if (reverbSet && live && !reverbRunning) stringResource(R.string.ui_chain_reverb_waiting) else null,
+                        "Reverb",
+                    ),
+                ),
             ),
         )
 
@@ -390,14 +310,13 @@ private fun AudioChain(state: AppState) {
             StopHeading(stop.legend, stop.note, lit = live && stop.taps.any { it.lamp == Lamp.ON }, modifier = Modifier.staggerIn(row++))
             stop.taps.forEach { tap -> TapRow(tap, onOpen = { open(tap.opens) }, modifier = Modifier.staggerIn(row++)) }
         }
-        val bluetooth = output.key.startsWith("Bluetooth")
         Terminal(
             icon = painterResource(output.kind.icon()),
             label = output.label,
-            detail = codec?.takeIf { bluetooth }?.let { stringResource(R.string.ui_chain_codec, BtCodec.typeName(it.type)) },
+            detail = null,
             top = false,
             lit = live,
-            onOpen = { open(if (bluetooth) "Codec" else "Device") },
+            onOpen = { open("Device") },
             modifier = Modifier.staggerIn(row++),
         )
     }

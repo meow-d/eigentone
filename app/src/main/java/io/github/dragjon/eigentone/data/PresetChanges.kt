@@ -5,7 +5,7 @@ package io.github.dragjon.eigentone.data
  * it can be tested. The wording is the screen's, from [Part].
  */
 object PresetChanges {
-    enum class Part { ADDED_FILTERS, REMOVED_FILTERS, CHANGED_FILTERS, PREAMP, FADERS, BASS, TREBLE, VOCALS, STRENGTH, CORRECTION, WIDTH, CROSSFEED, STUDIO, MONO, COMPRESSOR, CLARITY, REVERB, OTHER }
+    enum class Part { ADDED_FILTERS, REMOVED_FILTERS, CHANGED_FILTERS, PREAMP, FADERS, BASS, TREBLE, VOCALS, STRENGTH, CORRECTION, WIDTH, COMPRESSOR, CLARITY, REVERB, OTHER }
 
     /** Each kind of change, with how many filters it covers where that applies, in a steady order. */
     fun of(saved: Preset, current: Preset): List<Pair<Part, Int>> {
@@ -30,9 +30,6 @@ object PresetChanges {
         if (differs(Tone::strength)) parts += Part.STRENGTH to 0
         if (differs(Tone::correction, Tone::importedCurve, Tone::targetId, Tone::correctionInfo)) parts += Part.CORRECTION to 0
         if (differs(Tone::surround) || differs(Tone::width)) parts += Part.WIDTH to 0
-        if (differs(Tone::crossfeed)) parts += Part.CROSSFEED to 0
-        if (differs(Tone::studio, Tone::studioMix)) parts += Part.STUDIO to 0
-        if (differs(Tone::mono)) parts += Part.MONO to 0
         if (differs(Tone::compressor)) parts += Part.COMPRESSOR to 0
         if (differs(Tone::harshTamer, Tone::boomTamer)) parts += Part.CLARITY to 0
         if (differs(Tone::reverb, Tone::reverbAmount)) parts += Part.REVERB to 0

@@ -5,9 +5,6 @@ enum class WidthKind {
     /** Ranges lean left and right through the EQ: gentle, with no delay, and it works everywhere. */
     GENTLE,
 
-    /** Mid and side through shell access: real width, adding the capture's delay. Gentle stands in without it. */
-    REAL,
-
     /** The phone's own virtual surround. */
     PHONE;
 

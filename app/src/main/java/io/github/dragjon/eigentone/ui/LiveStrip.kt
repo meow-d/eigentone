@@ -113,22 +113,14 @@ fun LiveStrip(saved: AppState, showCurve: Boolean) {
     val state = remember(saved, left) { io.github.dragjon.eigentone.data.LeaveAlone.heard(saved, left) }
     val output by Repo.output.collectAsStateWithLifecycle()
     val scheduledNight by Repo.scheduledNight.collectAsStateWithLifecycle()
-    val shell by io.github.dragjon.eigentone.engine.MonoSwitch.status.collectAsStateWithLifecycle()
-    val running = Processing.ShellRunning(
-        mono = shell.blending > 0.0 || (io.github.dragjon.eigentone.data.Mono.full(shell.wanted) && shell.isOn),
-        width = shell.widening > 0.0,
-        crossfeed = shell.crossfeeding > 0.0,
-        studio = shell.studioMix > 0.0,
-    )
     // Only what's on: with this many effects, a row of off icons said little (user decision). The drawer lists them
     // in full and leads to the rest.
-    val effects = remember(state, output.key, scheduledNight, running) {
-        Processing.stripEffects(state, output.key, scheduledNight, running).filter { it.on }
+    val effects = remember(state, output.key, scheduledNight) {
+        Processing.stripEffects(state, output.key, scheduledNight).filter { it.on }
     }
-    val offEffects = remember(state, output.key, scheduledNight, running) {
-        Processing.stripEffects(state, output.key, scheduledNight, running).filterNot { it.on }
+    val offEffects = remember(state, output.key, scheduledNight) {
+        Processing.stripEffects(state, output.key, scheduledNight).filterNot { it.on }
     }
-    val shellWaiting = rememberShellWaiting(state, output.key)
     val working = state.enabled && !state.bypass
     val attenuationNow by Repo.attenuationDb.collectAsStateWithLifecycle()
     val clipping = remember(state, attenuationNow, output.key, scheduledNight) {
@@ -292,7 +284,6 @@ fun LiveStrip(saved: AppState, showCurve: Boolean) {
             val bar = this
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (clipping) EffectPill(stringResource(R.string.ui_clip_risk), Palette.StripDanger)
-                if (shellWaiting.isNotEmpty()) EffectPill(stringResource(R.string.ui_strip_shell_stopped), Palette.StripDanger)
                 // The first few in the order the sound meets them, and how many more there are.
                 effects.take(STRIP_MAX_ICONS).forEach { effect ->
                     EffectTag(
@@ -538,19 +529,6 @@ private fun androidx.compose.animation.AnimatedVisibilityScope.StripDetails(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
             )
         }
-        val shellWaiting = rememberShellWaiting(state, output.key)
-        if (shellWaiting.isNotEmpty()) {
-            Text(
-                stringResource(R.string.ui_strip_shell_waiting, shellWaiting.joinToString(", ")),
-                style = MaterialTheme.typography.bodySmall,
-                color = Palette.StripDanger,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(DrawerRowShape)
-                    .clickable(role = Role.Button, onClickLabel = stringResource(R.string.ui_strip_open_setting)) { onOpen("Shell") }
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-            )
-        }
         effects.forEachIndexed { index, effect ->
             val colour = if (effect.on) Palette.DrawerOn else Palette.DrawerDim
             // Each row drops in just after the one above, and lifts out the same way when the drawer closes.
@@ -581,7 +559,7 @@ private fun androidx.compose.animation.AnimatedVisibilityScope.StripDetails(
                 // Room before On or Off, as much as after the icon, so a long description doesn't run up to it (user report).
                 Column(Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(stringResource(effectLabel(effect.name)), style = MaterialTheme.typography.bodyMedium, color = Palette.DrawerText)
-                    val detail = effectDetail(effect, state, output, scheduledNight, if (status.reverbEveryApp) listOf(stringResource(R.string.ui_reverb_every_app_short)) else status.reverbApps.map { appLabel(context, it) })
+                    val detail = effectDetail(effect, state, output, scheduledNight, status.reverbApps.map { appLabel(context, it) })
                     if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.DrawerDim)
                 }
                 Icon(if (effect.on) Icons.Filled.Check else Icons.Filled.Close, contentDescription = null, tint = colour, modifier = Modifier.size(14.dp))
@@ -623,13 +601,10 @@ private fun androidx.compose.animation.AnimatedVisibilityScope.StripDetails(
                 )
             }
         }
-        // Naming the app that's playing needs access Android lists under notifications, so the drawer offers it
-        // where the name would show, until it's granted.
+        // Naming the app that's playing needs playing-app access, so the drawer offers it where the name would show.
         var mediaAllowed by remember { mutableStateOf(io.github.dragjon.eigentone.engine.MediaWatcher.isAllowed(context)) }
-        var restricted by remember { mutableStateOf(io.github.dragjon.eigentone.engine.MediaWatcher.restricted(context)) }
         androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
             mediaAllowed = io.github.dragjon.eigentone.engine.MediaWatcher.isAllowed(context)
-            restricted = io.github.dragjon.eigentone.engine.MediaWatcher.restricted(context)
             onPauseOrDispose { }
         }
         if (!mediaAllowed) {
@@ -642,11 +617,7 @@ private fun androidx.compose.animation.AnimatedVisibilityScope.StripDetails(
                         exit = fadeOut(tween(STRIP_MS / 2)),
                     )
                     .clip(DrawerRowShape)
-                    .clickable(role = Role.Button) {
-                        // The strip has room for one line, so it starts at App info, which step 1 needs first.
-                        val watcher = io.github.dragjon.eigentone.engine.MediaWatcher
-                        context.startActivity(if (restricted) watcher.appInfoIntent(context) else watcher.accessIntent())
-                    }
+                    .clickable(role = Role.Button) { onOpen("PlayingApp") }
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -655,7 +626,7 @@ private fun androidx.compose.animation.AnimatedVisibilityScope.StripDetails(
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.ui_strip_show_playing), style = MaterialTheme.typography.bodyMedium, color = Palette.DrawerText)
                     Text(
-                        stringResource(if (restricted) R.string.ui_strip_media_restricted else R.string.ui_android_lists_this_under_notification_ac),
+                        stringResource(R.string.ui_strip_playing_needs_access),
                         style = MaterialTheme.typography.bodySmall,
                         color = Palette.DrawerDim,
                     )
@@ -677,26 +648,6 @@ private const val ROW_STAGGER_MS = 25
 /** Icons the shut strip has room for beside a long device name, before the rest are counted (user decision). */
 private const val STRIP_MAX_ICONS = 4
 
-/**
- * What's set that only shell access can do, by name, while shell access isn't running, as after the phone restarts.
- * Shell access isn't an effect, so it isn't listed with them: the strip only warns while something waits on it (user
- * decision).
- */
-@Composable
-private fun rememberShellWaiting(state: AppState, outputKey: String): List<String> {
-    val shell by io.github.dragjon.eigentone.engine.MonoSwitch.status.collectAsStateWithLifecycle()
-    val helper = shell.access == io.github.dragjon.eigentone.engine.MonoSwitch.Access.READY
-    if (helper) return emptyList()
-    // The stage's features, app volumes and the codec keep running in Eigentone itself off Wi-Fi.
-    val stage = shell.stageReady
-    return listOfNotNull(
-        R.string.ui_chain_mono.takeIf { shell.wanted > 0.0 && !stage },
-        R.string.ui_fx_width.takeIf { shell.widthWanted > 0.0 && !stage },
-        R.string.ui_crossfeed.takeIf { shell.crossfeedWanted > 0.0 && !stage },
-        R.string.ui_studio.takeIf { shell.studioWanted > 0.0 && !stage },
-        R.string.ui_strip_shell_codec.takeIf { state.codecChoices.containsKey(outputKey) && !shell.codecReady },
-    ).map { stringResource(it) }
-}
 /** What an effect is doing right now, in a few words. */
 @Composable
 private fun effectDetail(effect: EffectState, state: AppState, output: OutputInfo, scheduledNight: Boolean, reverbApps: List<String>): String? {
@@ -708,9 +659,6 @@ private fun effectDetail(effect: EffectState, state: AppState, output: OutputInf
             stringResource(if (scheduledNight && state.nightMode < state.nightSchedule.amount) R.string.ui_strip_scheduled else R.string.ui_strip_at, pct(amount))
         }
         "Level" -> stringResource(R.string.ui_strip_at, pct(state.leveller))
-        "Mono" -> if (io.github.dragjon.eigentone.data.Mono.full(tone.mono)) stringResource(R.string.ui_mono_full) else stringResource(R.string.ui_strip_at, pct(tone.mono))
-        "Crossfeed" -> stringResource(R.string.ui_strip_at, pct(tone.crossfeed))
-        "Studio" -> stringResource(R.string.ui_strip_at, pct(tone.studioMix))
         "Quiet" -> stringResource(R.string.ui_strip_at, pct(state.loudnessStrengthFor(output.key)))
         "Comp" -> if (effect.on) {
             io.github.dragjon.eigentone.data.Dynamics.styles.firstOrNull { it.compressor == tone.compressor }?.name
@@ -750,9 +698,6 @@ internal fun reverbRoomName(room: io.github.dragjon.eigentone.data.ReverbRoom): 
 }
 
 private fun effectLabel(name: String): Int = when (name) {
-    "Mono" -> R.string.ui_chain_mono
-    "Crossfeed" -> R.string.ui_crossfeed
-    "Studio" -> R.string.ui_studio
     "Quiet" -> R.string.ui_quiet_listening
     "Night" -> R.string.ui_fx_night
     "Level" -> R.string.ui_fx_level
@@ -787,9 +732,6 @@ private fun EffectTag(effect: EffectState, iconModifier: Modifier = Modifier) {
 }
 
 private fun effectIcon(name: String): Int = when (name) {
-    "Mono" -> R.drawable.ic_fx_mono
-    "Crossfeed" -> R.drawable.ic_fx_crossfeed
-    "Studio" -> R.drawable.ic_fx_studio
     "Quiet" -> R.drawable.ic_fx_quiet
     "Night" -> R.drawable.ic_fx_night
     "Level" -> R.drawable.ic_fx_level
@@ -817,9 +759,8 @@ private fun MiniCurve(state: AppState, outputKey: String, working: Boolean) {
     val attenuation by Repo.attenuationDb.collectAsStateWithLifecycle()
     val spectrum = Repo.spectrum.collectAsStateWithLifecycle()
     val filters = remember(state, attenuation, outputKey) { Processing.effectiveFilters(state, attenuation, outputKey) }
-    val realWidth = io.github.dragjon.eigentone.engine.MonoSwitch.status.collectAsStateWithLifecycle().value.realWidth
-    val channels = remember(filters, state.current.filters, state.earCorrections, outputKey, state.widthKind, realWidth) {
-        Processing.channelFilters(state, outputKey, filters, leanWidth = !realWidth)
+    val channels = remember(filters, state.current.filters, state.earCorrections, outputKey, state.widthKind) {
+        Processing.channelFilters(state, outputKey, filters)
     }
     fun sample(list: List<io.github.dragjon.eigentone.dsp.Filter>) =
         DoubleArray(MINI_POINTS + 1) { i -> Eq.curveDb(list, Eq.logFreq(i.toDouble() / MINI_POINTS)) }

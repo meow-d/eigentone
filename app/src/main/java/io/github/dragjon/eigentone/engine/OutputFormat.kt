@@ -7,7 +7,6 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.os.Build
 import android.util.Log
-import io.github.dragjon.eigentone.data.BtCodec
 
 /**
  * Writes where the sound goes and in what format into the debug log, as an output change and its settling are
@@ -27,19 +26,11 @@ object OutputFormat {
             } else {
                 emptyList()
             }
-            // While the stage runs, Android routes music to its loopback rather than an output, so the real output is
-            // the one Eigentone works out, as for choosing presets.
-            val staged = routed.any { it.type == AudioDeviceInfo.TYPE_REMOTE_SUBMIX }
-            val real = routed.filter { it.type != AudioDeviceInfo.TYPE_REMOTE_SUBMIX }.ifEmpty {
+            val real = routed.ifEmpty {
                 val type = OutputDetector.current(context).deviceType
                 audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).filter { it.type == type }.take(1)
             }
-            val where = real.joinToString("; ") { describe(it) } + if (staged) " (through Eigentone's stage)" else ""
-            val codec = MonoSwitch.codec.value?.let { s ->
-                // As last read, which needs shell access, so it can trail a change by a moment.
-                " Bluetooth codec last read: ${BtCodec.typeName(s.type)}, ${BtCodec.rateHz(s.rate) ?: "?"} Hz, ${BtCodec.bits(s.bits) ?: "?"}-bit" +
-                    (s.ldacMode?.let { ", LDAC $it" } ?: "")
-            } ?: ""
+            val where = real.joinToString("; ") { describe(it) }
             val mode = when (audio.mode) {
                 AudioManager.MODE_NORMAL -> "normal"
                 AudioManager.MODE_IN_CALL -> "in call"
@@ -48,7 +39,7 @@ object OutputFormat {
                 else -> "mode ${audio.mode}"
             }
             val mixer = audio.getProperty(AudioManager.PROPERTY_OUTPUT_SAMPLE_RATE)
-            Log.i(TAG, "Output on $reason: music goes to $where. Phone $mode, mixer at $mixer Hz.$codec")
+            Log.i(TAG, "Output on $reason: music goes to $where. Phone $mode, mixer at $mixer Hz.")
         }.onFailure { Log.w(TAG, "Output not readable: ${it.message}") }
     }
 

@@ -116,7 +116,7 @@ object Repo {
     /** Whether the time of day is inside the night mode schedule. Set by the service. */
     val scheduledNight = MutableStateFlow(false)
 
-    /** The app playing audio, when notification access has been given. Set by the service. */
+    /** The app playing audio, when playing-app access has been granted. Set by the service. */
     val playingApp = MutableStateFlow<String?>(null)
 
     /** Apps heard playing since Eigentone started, newest first, offered first when adding an app's preset. */

@@ -223,11 +223,9 @@ object Processing {
         state: AppState,
         outputKey: String,
         filters: List<Filter>,
-        /** False while real width runs through shell access, which replaces the EQ's leaning. */
-        leanWidth: Boolean = true,
     ): Pair<List<Filter>, List<Filter>>? {
         val ears = state.earsFor(outputKey)?.takeIf { it.enabled }
-        val width = state.current.tone.surround.takeIf { it > 0.0 && !state.phoneSurround && leanWidth }
+        val width = state.current.tone.surround.takeIf { it > 0.0 && !state.phoneSurround }
         val (onlyLeft, onlyRight) = sidedFilters(state.current)
         if (ears == null && width == null && onlyLeft.isEmpty() && onlyRight.isEmpty()) return null
         val (sharedLeft, sharedRight) = if (ears == null) filters to filters else earCurves(filters, ears)
@@ -255,24 +253,17 @@ object Processing {
         }
     }
 
-    /** What the shell helper is running now, which only the engine knows, for [stripEffects]. */
-    data class ShellRunning(val mono: Boolean = false, val width: Boolean = false, val crossfeed: Boolean = false, val studio: Boolean = false)
-
     /**
      * Every effect for the status strip, in the order the sound passes through them (as the audio chain in Settings
      * draws it), each on only while it's really acting on the sound. The strip shows the ones that are on, since with
      * this many a row of off icons said little (user decision).
      */
-    fun stripEffects(state: AppState, outputKey: String, scheduledNight: Boolean, shell: ShellRunning): List<EffectState> {
+    fun stripEffects(state: AppState, outputKey: String, scheduledNight: Boolean): List<EffectState> {
         val live = state.enabled && !state.bypass
         val active = activeEffects(state, outputKey, scheduledNight)
         val dynamics = active.firstOrNull { it == "Night" || it == "Comp" || it == "Level" }
         val kind = state.widthKind
         return buildList {
-            add(EffectState("Mono", live && shell.mono))
-            if (kind == WidthKind.REAL) add(EffectState("Width", live && shell.width))
-            add(EffectState("Crossfeed", live && shell.crossfeed))
-            add(EffectState("Studio", live && shell.studio))
             add(EffectState("Reverb", "Reverb" in active))
             add(EffectState("Ears", "Ears" in active))
             add(EffectState("Quiet", live && state.loudness))
@@ -341,7 +332,6 @@ object Processing {
         attenuationDb: Double,
         scheduledNight: Boolean = false,
         outputKey: String = "",
-        leanWidth: Boolean = true,
     ): ProcessingTarget {
         val filters = effectiveFilters(state, attenuationDb, outputKey)
         val layerDb = layerLevelDb(state)
@@ -351,7 +341,7 @@ object Processing {
         val night = if (scheduledNight) maxOf(state.nightMode, state.nightSchedule.amount) else state.nightMode
         val dynamics = Dynamics.resolve(night, state.leveller, state.current.tone.compressor, input + volume)
         if (!state.bypass) {
-            val channels = channelFilters(state, outputKey, filters, leanWidth)
+            val channels = channelFilters(state, outputKey, filters)
             val (left, right) = channels ?: (filters to filters)
             // One level for both ears. Separate levels would shift the balance across every frequency.
             val shared = if (channels == null) {

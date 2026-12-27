@@ -49,9 +49,6 @@ class AudioService : Service() {
         val suspended: Boolean,
         val comparing: Boolean,
         val outputKey: String,
-        val systemBalance: Boolean,
-        val realWidth: Boolean,
-        val reverbSession: Int,
         val leftAlone: String?,
     )
 
@@ -62,7 +59,7 @@ class AudioService : Service() {
     private val engine = EffectEngine { Repo.status.value = it }
     private lateinit var audioManager: AudioManager
     private val mediaWatcher by lazy {
-        MediaWatcher(this, Repo::onPlayingAppChanged, { Repo.nowPlaying.value = it }, shellPlayers = MonoSwitch::playingApps)
+        MediaWatcher(this, Repo::onPlayingAppChanged, { Repo.nowPlaying.value = it })
     }
     private var lastNotified: List<Any?>? = null
     private var settleJob: Job? = null
@@ -71,7 +68,6 @@ class AudioService : Service() {
     private val volumeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1) == AudioManager.STREAM_MUSIC) {
-                MonoSwitch.requestVolume()
                 volumeChanged.trySend(Unit)
             }
         }
@@ -186,8 +182,7 @@ class AudioService : Service() {
             // Players are other apps, so this has to accept external broadcasts.
             RECEIVER_EXPORTED,
         )
-        // Android's own, sent by the system alone. It also comes for a finer step within a step, which the step itself
-        // doesn't show, so the volume is read again through shell access.
+        // Android's own, sent by the system alone, so a button press is followed at once.
         registerReceiver(volumeReceiver, IntentFilter(VOLUME_CHANGED_ACTION), RECEIVER_NOT_EXPORTED)
         knownOutputs.added(outputs(audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)))
         audioManager.registerAudioDeviceCallback(deviceCallback, null)
@@ -273,14 +268,8 @@ class AudioService : Service() {
         scope.launch {
             while (true) {
                 mediaWatcher.attachIfAllowed()
+                mediaWatcher.refreshPlayers()
                 delay(MEDIA_ACCESS_POLL_MS)
-            }
-        }
-        // Shell access names apps without a media session. When it becomes ready, as just after a restart or an
-        // update, an app already playing is looked up then, since its player won't change to prompt it.
-        scope.launch {
-            MonoSwitch.status.map { it.access == MonoSwitch.Access.READY }.distinctUntilChanged().collect { ready ->
-                if (ready) mediaWatcher.refreshPlayers()
             }
         }
         scope.launch {
@@ -289,79 +278,25 @@ class AudioService : Service() {
                 combine(
                     Repo.comparing,
                     Repo.output,
-                    MonoSwitch.status.map { Triple(it.trueBalance, it.realWidth, it.reverbSession) }.distinctUntilChanged(),
                     Repo.leftAlone,
-                ) { comparing, output, shell, left -> Triple(comparing, output.key, shell to left) },
-            ) { state, attenuation, night, suspended, (comparing, outputKey, others) ->
-                val (shell, left) = others
+                ) { comparing, output, left -> Triple(comparing, output.key, left) },
+            ) { state, attenuation, night, suspended, (comparing, outputKey, left) ->
                 // A comparison is heard whichever app plays.
-                Inputs(state, attenuation, night, suspended, comparing, outputKey, shell.first, shell.second, shell.third, left.takeUnless { comparing })
+                Inputs(state, attenuation, night, suspended, comparing, outputKey, left.takeUnless { comparing })
             }
                 .conflate()
                 .collect { inputs ->
-                    // Media through the stage is heard as long after a change as the sound it has queued takes to
-                    // play, and the EQ works after it, on what's mixed. So every change waits that long before
-                    // reaching the EQ, and the stage's effects and the EQ change together. Applied at once, Bypass,
-                    // a new preset or either side of a comparison changed the level twice, about 90 ms apart (user
-                    // report). Eigentone's own test tones don't pass through the stage, so they aren't held back.
-                    val lag = if (inputs.state.enabled && !inputs.suspended) stageLagMs(inputs.state) else 0L
-                    val due = android.os.SystemClock.uptimeMillis() + lag
-                    synchronized(pending) { pending.addLast(due to inputs) }
-                    pendingSignal.trySend(Unit)
+                    applyInputs(inputs)
+                    delay(APPLY_INTERVAL_MS)
                 }
-        }
-        scope.launch {
-            while (true) {
-                val head = synchronized(pending) { pending.firstOrNull() }
-                if (head == null) {
-                    pendingSignal.receive()
-                    continue
-                }
-                val wait = head.first - android.os.SystemClock.uptimeMillis()
-                if (wait > 0) {
-                    delay(wait)
-                    continue
-                }
-                // Everything now due, of which only the latest matters.
-                val ready = synchronized(pending) {
-                    var last: Inputs? = null
-                    while (pending.isNotEmpty() && pending.first().first <= android.os.SystemClock.uptimeMillis()) last = pending.removeFirst().second
-                    last
-                } ?: continue
-                applyInputs(ready)
-                delay(APPLY_INTERVAL_MS)
-            }
         }
     }
 
-    /** Changes waiting to reach the EQ, with when each is due, oldest first. */
-    private val pending = ArrayDeque<Pair<Long, Inputs>>()
-    private val pendingSignal = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
-    /** The state the EQ was last given, which finishing a move keeps to rather than one still waiting. */
+    /** The state the EQ was last given, which finishing a move keeps to. */
     @Volatile private var appliedState: AppState? = null
 
-    /**
-     * How long a change waits for the stage's sound to catch up, in milliseconds: the sound it has queued, while it
-     * runs in Eigentone. A change that starts the stage waits for it to start playing first, so its effects and the
-     * EQ still arrive together.
-     */
-    private suspend fun stageLagMs(state: AppState): Long {
-        val engine = io.github.dragjon.eigentone.shell.ShellEngine
-        engine.queuedMs()?.let { return it.toLong() }
-        if (engine.asleep || !MonoSwitch.stageWantedHere(state)) return 0L
-        val queued = kotlinx.coroutines.withTimeoutOrNull(STAGE_START_WAIT_MS) {
-            var q = engine.queuedMs()
-            while (q == null) {
-                delay(STAGE_START_POLL_MS)
-                q = engine.queuedMs()
-            }
-            q
-        }
-        return queued?.toLong() ?: 0L
-    }
-
     private fun applyInputs(inputs: Inputs) {
-        val (state, attenuation, night, suspended, comparing, outputKey, systemBalance, realWidth, reverbSession, leftAlone) = inputs
+        val (state, attenuation, night, suspended, comparing, outputKey, leftAlone) = inputs
         if (!state.enabled) {
             stopSelf()
             return
@@ -371,9 +306,6 @@ class AudioService : Service() {
         engine.suspended = suspended
         engine.comparing = comparing
         engine.outputKey = outputKey
-        engine.systemBalance = systemBalance
-        engine.realWidth = realWidth
-        engine.captureSession = reverbSession
         engine.leaveAlone = state.leaveAlone
         engine.leftAlone = leftAlone
         appliedState = state
@@ -393,31 +325,11 @@ class AudioService : Service() {
         }
     }
 
-    /**
-     * How far the music volume is below full. Some Bluetooth setups report 0 dB at every step, as their headphones set
-     * their own volume. With shell access, the finer step some phones keep within each step counts too.
-     */
+    /** How far the music volume is below full, by Android's own steps. */
     private fun currentAttenuationDb(): Double {
         val stream = AudioManager.STREAM_MUSIC
-        val index = audioManager.getStreamVolume(stream)
-        val max = audioManager.getStreamMaxVolume(stream)
-        if (index != lastVolumeIndex || outputDeviceType != lastVolumeDevice) {
-            lastVolumeIndex = index
-            lastVolumeDevice = outputDeviceType
-            MonoSwitch.requestVolume()
-        }
-        // Only a reading of this step: an older one, from before a press, would put the volume where it no longer is.
-        MonoSwitch.volume.value?.takeIf { it.index == index && it.max == max && it.fine != null }?.let { reading ->
-            return io.github.dragjon.eigentone.data.ShellVolume.attenuationDb(reading.position, max, FALLBACK_RANGE_DB) { step ->
-                runCatching { audioManager.getStreamVolumeDb(stream, step, outputDeviceType).toDouble() }.getOrNull()
-                    ?.takeIf { it.isFinite() && it < 0.0 }
-            }.coerceAtMost(MAX_ATTENUATION_DB)
-        }
-        return stepAttenuationDb(audioManager, index, max, outputDeviceType)
+        return stepAttenuationDb(audioManager, audioManager.getStreamVolume(stream), audioManager.getStreamMaxVolume(stream), outputDeviceType)
     }
-
-    private var lastVolumeIndex = -1
-    private var lastVolumeDevice = -1
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -517,7 +429,7 @@ class AudioService : Service() {
         val list = when {
             apps.isNotEmpty() -> apps
             left != null -> listOf(getString(R.string.engine_left_alone, io.github.dragjon.eigentone.ui.appLabel(this, left)))
-            // Global mode reaches every app, but without media access Android won't say which is playing.
+            // Global mode reaches every app, but without playing-app access Android won't say which is playing.
             !io.github.dragjon.eigentone.engine.MediaWatcher.isAllowed(this) && Repo.status.value.sessions.isEmpty() -> listOf(getString(R.string.engine_every_app))
             else -> listOf(getString(R.string.engine_no_apps))
         }
@@ -587,9 +499,6 @@ class AudioService : Service() {
         private const val APPLY_INTERVAL_MS = 30L
         /** Between the steps of a move to a new sound, so a whole move takes about 150 ms. */
         private const val SETTLE_INTERVAL_MS = 10L
-        /** How long a change that starts the stage waits for it to play, at most. */
-        private const val STAGE_START_WAIT_MS = 1_500L
-        private const val STAGE_START_POLL_MS = 20L
         private const val WATCHDOG_INTERVAL_MS = 10_000L
         private const val VOLUME_POLL_MS = 1_000L
         private const val VOLUME_POLL_DARK_MS = 5_000L

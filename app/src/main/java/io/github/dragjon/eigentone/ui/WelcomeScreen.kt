@@ -96,7 +96,7 @@ import io.github.dragjon.eigentone.data.Profiles
 import io.github.dragjon.eigentone.data.Repo
 import io.github.dragjon.eigentone.data.ThemeMode
 
-private const val STEPS = 6
+private const val STEPS = 5
 
 /** Hands on, whose choices need tighter spacing to fit. */
 private const val HANDS_ON_STEP = 4
@@ -199,8 +199,6 @@ fun WelcomeScreen(onSetEnabled: (Boolean) -> Unit, onFindSound: () -> Unit) {
                         onFindSound()
                     }
                     HANDS_ON_STEP -> HandsOn(state)
-                    // Last, as it's optional and for people who want more (user decision).
-                    else -> ShellStep()
                 }
             }
         }
@@ -581,34 +579,22 @@ private fun TurnOn(state: AppState, onSetEnabled: (Boolean) -> Unit) {
 }
 
 /**
- * Offers the access Android lists under notifications, which lets the strip name the app playing and per-app
- * presets work (user decision). Optional, and rechecked on every return, since it's granted in Android's settings.
+ * Offers playing-app access, which lets the strip name the app playing and per-app presets work. Optional, and
+ * rechecked on every return, since the grant is made through ADB.
  */
 @Composable
 private fun MediaAccess() {
     val context = androidx.compose.ui.platform.LocalContext.current
-    var allowed by remember { mutableStateOf(true) }
-    var restricted by remember { mutableStateOf(false) }
+    var allowed by remember { mutableStateOf(io.github.dragjon.eigentone.engine.MediaWatcher.isAllowed(context)) }
     androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
         allowed = io.github.dragjon.eigentone.engine.MediaWatcher.isAllowed(context)
-        restricted = io.github.dragjon.eigentone.engine.MediaWatcher.restricted(context)
         onPauseOrDispose { }
     }
     Text(stringResource(R.string.welcome_playing_title), style = MaterialTheme.typography.titleSmall, color = Palette.Text)
     if (allowed) {
         Note(stringResource(R.string.welcome_playing_done), lit = true)
     } else {
-        Text(stringResource(R.string.welcome_playing_body), style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
-        if (restricted) {
-            RestrictedAccessSteps()
-        } else {
-            FilledTonalButton(
-                onClick = { context.startActivity(io.github.dragjon.eigentone.engine.MediaWatcher.accessIntent()) },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 52.dp),
-            ) { Text(stringResource(R.string.welcome_playing_allow)) }
-        }
+        PlayingAppGrantBlock()
     }
 }
 
@@ -680,39 +666,6 @@ private fun FindYourSound(onStart: () -> Unit) {
     Note(stringResource(R.string.welcome_sound_note))
     Button(onClick = onStart, modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp)) { Text(stringResource(R.string.welcome_sound_start)) }
     Text(stringResource(R.string.welcome_sound_later), style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
-}
-
-/**
- * Offers shell access, with what it adds from [ShellFeatures]. Optional, as it needs Developer options and Wi-Fi, so
- * it comes after the basics, and Settings has the same set-up.
- */
-@Composable
-private fun ShellStep() {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val shell by io.github.dragjon.eigentone.adb.ShellHelper.status.collectAsStateWithLifecycle()
-    Heading(stringResource(R.string.welcome_shell_title), stringResource(R.string.welcome_shell_body))
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        ShellFeatures.all.forEach { feature ->
-            Column {
-                Text(stringResource(feature.title), style = MaterialTheme.typography.titleSmall, color = Palette.Text)
-                Text(stringResource(feature.body), style = MaterialTheme.typography.bodyMedium, color = Palette.TextDim)
-            }
-        }
-    }
-    when (shell.state) {
-        io.github.dragjon.eigentone.adb.ShellHelper.State.RUNNING -> Note(stringResource(R.string.welcome_shell_done), lit = true)
-        io.github.dragjon.eigentone.adb.ShellHelper.State.NOT_PAIRED -> {
-            FilledTonalButton(
-                onClick = { beginShellPairing(context) },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
-            ) { Text(stringResource(R.string.ui_shell_set_up)) }
-            Note(stringResource(R.string.welcome_shell_note))
-        }
-        else -> Note(stringResource(R.string.welcome_shell_paired))
-    }
-    if (shell.state == io.github.dragjon.eigentone.adb.ShellHelper.State.NOT_PAIRED) {
-        Text(stringResource(R.string.welcome_shell_later), style = MaterialTheme.typography.bodySmall, color = Palette.TextDim)
-    }
 }
 
 @Composable

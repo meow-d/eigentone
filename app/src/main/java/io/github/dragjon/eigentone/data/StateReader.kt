@@ -17,7 +17,7 @@ import kotlinx.serialization.json.JsonObject
  * so it can be unit tested.
  */
 object StateReader {
-    /** What was read, and where the parts that weren't are, such as `presets[2].tone.mono`. */
+    /** What was read, and where the parts that weren't are, such as `presets[2].tone.bassDb`. */
     data class Read<T>(val state: T, val lost: List<String>)
 
     /** Null when [text] isn't a saved state at all. */

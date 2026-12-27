@@ -115,18 +115,6 @@ class EffectEngine(private val onStatus: (EngineStatus) -> Unit) {
     /** Set by the service before [apply]. Which output is in use, since ear correction belongs to one. */
     var outputKey = ""
 
-    /** Set by the service before [apply]. Android's own balance carries the balance, so this one stays centred. */
-    var systemBalance = false
-
-    /** Real stereo width runs through shell access, so the EQ's leaning steps aside. */
-    var realWidth = false
-
-    /**
-     * The session every app's media plays on through shell access, or 0. While there is one, the reverb goes there
-     * alone: on the apps' own sessions too, those that announce would get it twice.
-     */
-    var captureSession = 0
-
     /** Set by the service before [apply]. Two sounds are being compared, so changes shouldn't blur together. */
     var comparing = false
 
@@ -156,7 +144,7 @@ class EffectEngine(private val onStatus: (EngineStatus) -> Unit) {
             reverbs.keys.toList().forEach(::releaseReverb)
             return
         }
-        val targets = if (captureSession != 0) listOf(captureSession) else pendingSessions.filterValues { it !in leaveAlone }.keys.toList()
+        val targets = pendingSessions.filterValues { it !in leaveAlone }.keys.toList()
         reverbs.keys.filter { it !in targets }.forEach(::releaseReverb)
         for (session in targets) {
             if (session in reverbRefused) continue
@@ -458,7 +446,6 @@ class EffectEngine(private val onStatus: (EngineStatus) -> Unit) {
             attenuationDb,
             scheduledNight,
             outputKey,
-            leanWidth = !realWidth,
         )
         try {
             val gains = map.gains(target.filters)
@@ -494,8 +481,7 @@ class EffectEngine(private val onStatus: (EngineStatus) -> Unit) {
             val goingDown = chain.lastInput.isNaN() || step.inputDb < chain.lastInput
             // Bypass is the plain sound to compare against, so it has no balance either.
             // An app left alone keeps it, as it makes up for the headphones, whichever app plays.
-            // With Android's own balance set by shell access, this one stays centred, so the two don't add up.
-            val balance = if (off || systemBalance) 0.0 else state.balanceFor(outputKey)
+            val balance = if (off) 0.0 else state.balanceFor(outputKey)
             if (goingDown) pushInput(chain, step.inputDb, balance)
             pushBands(dp, map, /* channel = */ 0, step.left, chain.lastGains)
             pushBands(dp, map, /* channel = */ 1, step.right, chain.lastRightGains)
@@ -747,7 +733,6 @@ class EffectEngine(private val onStatus: (EngineStatus) -> Unit) {
                 tamersUnavailable = mbcBands == Dynamics.BASIC_BANDS,
                 announcedApps = pendingSessions.values.distinct(),
                 reverbApps = reverbs.keys.mapNotNull { pendingSessions[it] }.distinct(),
-                reverbEveryApp = captureSession != 0 && captureSession in reverbs,
             ),
         )
     }

@@ -1633,4 +1633,17 @@ It runs only while music plays. The live analyser measures the level too, so whi
     <string name="ui_group_look" formatted="false">Look and feel</string>
     <string name="ui_group_setup" formatted="false">Setup</string>
     <string name="ui_group_help" formatted="false">Help</string>
+    <string name="ui_playing_app_access" formatted="false">Playing app access</string>
+    <string name="ui_playing_app_access_body" formatted="false">For per-app presets, Leave alone and the playing app in the strip to work, enable USB debugging and run this command:</string>
+    <string name="ui_playing_app_access_missing" formatted="false">Not granted.</string>
+    <string name="ui_playing_app_access_granted" formatted="false">Granted.</string>
+    <string name="ui_copy_command" formatted="false">Copy command</string>
+    <string name="ui_command_copied" formatted="false">Copied</string>
+    <string name="ui_strip_playing_needs_access" formatted="false">Needs playing-app access. Grant it with ADB in Settings.</string>
+    <string name="ui_low_latency_title" formatted="false">Delay</string>
+    <string name="ui_fold_low_latency" formatted="false">Low latency effects.</string>
+    <string name="ui_band_options" formatted="false">Band options</string>
+    <string name="ui_eq_hz" formatted="false">Hz</string>
+    <string name="ui_eq_db" formatted="false">dB</string>
+    <string name="ui_eq_q" formatted="false">Q</string>
 </resources>

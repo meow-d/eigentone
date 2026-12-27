@@ -443,8 +443,8 @@ val LocalPageScroll = androidx.compose.runtime.compositionLocalOf<PageScroll?> {
 object SectionFocus {
     var request by mutableStateOf<String?>(null)
     /**
-     * A row inside that section to stop at instead of its heading, for one lower down a long section, such as Studio
-     * under Width, Crossfeed and Mono in Space, which the heading alone left below the screen (user report).
+     * A row inside that section to stop at instead of its heading, for one lower down a long section, such as Reverb
+     * under Width in Space, which the heading alone left below the screen (user report).
      */
     var row by mutableStateOf<String?>(null)
     /** Where each row marked with [focusRow] is, by its name. */
@@ -739,7 +739,7 @@ fun ActionRow(
      * an opening row's arrow does (user report). A bin for a row that clears something, a tick otherwise.
      */
     actionIcon: androidx.compose.ui.graphics.painter.Painter? = null,
-    /** A small "open" icon at the end of the detail line, as on [SliderSetting], such as to shell access. */
+    /** A small "open" icon at the end of the detail line, as on [SliderSetting]. */
     onOpen: (() -> Unit)? = null,
     openLabel: String? = null,
     onClick: () -> Unit,
