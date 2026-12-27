@@ -12,7 +12,12 @@ enum class HeadphoneForm { IN_EAR, OVER_EAR }
  * aim at the same bass: among in-ear results, some carry the Harman lift and some have none.
  */
 @Serializable
-data class CorrectionInfo(val form: HeadphoneForm, val aim: List<ShapePoint>)
+data class CorrectionInfo(
+    val form: HeadphoneForm,
+    val aim: List<ShapePoint>,
+    /** The AutoEq measurement this correction was made from, for refitting to another target. */
+    val measurement: CatalogEntry? = null,
+)
 
 /** Sound signatures a measured correction can aim for instead of the one it was published with. */
 enum class HeadphoneTarget(val id: String) {
@@ -127,8 +132,19 @@ object HeadphoneTargets {
             if (db.isFinite() && hz.isFinite() && hz > 0) hz to db else null
         }
         if (curve.size < 2 || curve != curve.sortedBy { it.first }) return null
-        val reference = GraphicEq.interpolate(curve, REFERENCE_HZ)
-        return LOW.map { hz -> ShapePoint(hz, GraphicEq.interpolate(curve, hz) - reference) }
+        return aimFromPoints(curve.map { ShapePoint(it.first, it.second) })
+    }
+
+    fun aimFromCurve(curve: List<ShapePoint>): List<ShapePoint>? {
+        val clean = curve.filter { it.hz > 0.0 && it.hz.isFinite() && it.db.isFinite() }.sortedBy { it.hz }
+        if (clean.size < 2) return null
+        return aimFromPoints(clean)
+    }
+
+    private fun aimFromPoints(curve: List<ShapePoint>): List<ShapePoint>? {
+        val points = curve.map { it.hz to it.db }
+        val reference = GraphicEq.interpolate(points, REFERENCE_HZ)
+        return LOW.map { hz -> ShapePoint(hz, GraphicEq.interpolate(points, hz) - reference) }
     }
 
     private const val REFERENCE_HZ = 1000.0

@@ -317,3 +317,8 @@ Unless required by applicable law or agreed to in writing, software distributed 
 License is distributed on an "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND,
 either express or implied. See the License for the specific language governing permissions
 and limitations under the License.
+
+
+Headphones.com diffuse-field HRTF data (JM-1 and Headphones.com IEM DF target curves)
+https://forum.headphones.com/t/df-hrtfs-used-at-headphones-com/27095
+Used with attribution to Headphones.com.

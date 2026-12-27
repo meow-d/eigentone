@@ -5,7 +5,9 @@ import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import kotlinx.serialization.Serializable
 
+@Serializable
 data class CatalogEntry(val name: String, val source: String, val path: String) {
     val title: String get() = "$name ($source)"
 
@@ -102,11 +104,26 @@ object AutoEqCatalog {
     fun profileUrl(entry: CatalogEntry): String =
         BASE + entry.path + "/" + entry.path.substringAfterLast('/') + "%20ParametricEQ.txt"
 
+    private fun resultCsvUrl(entry: CatalogEntry): String =
+        BASE + entry.path + "/" + entry.path.substringAfterLast('/') + ".csv"
+
+    fun loadMeasurement(entry: CatalogEntry): List<ShapePoint>? = runCatching {
+        ResultCsv.parse(download(resultCsvUrl(entry), MAX_RESULT_BYTES).decodeToString())
+    }.getOrNull()
+
+    /** Whether a saved reference still looks like an entry from AutoEq's results index. */
+    fun isValidSource(entry: CatalogEntry): Boolean {
+        val parts = entry.path.split('/')
+        return entry.name.isNotBlank() && entry.name.length <= 120 &&
+            entry.source.isNotBlank() && entry.source.length <= 120 &&
+            entry.path.length <= 200 && !entry.path.startsWith('/') && entry.path.none { it.isWhitespace() } &&
+            parts.size >= 2 && parts.none { it.isBlank() || it == "." || it == ".." }
+    }
+
     /** Blocking. What this result aims for, or null if it can't be found, which only hides the target choices. */
     fun loadCorrectionInfo(entry: CatalogEntry): CorrectionInfo? = runCatching {
-        val name = entry.path.substringAfterLast('/')
-        val text = download(BASE + entry.path + "/" + name + ".csv", MAX_RESULT_BYTES).decodeToString()
-        HeadphoneTargets.aimFromResult(text)?.let { CorrectionInfo(entry.form, it) }
+        val text = download(resultCsvUrl(entry), MAX_RESULT_BYTES).decodeToString()
+        HeadphoneTargets.aimFromResult(text)?.let { CorrectionInfo(entry.form, it, entry) }
     }.getOrNull()
 
     /** Blocking. Uses a local copy of the index for a month, and falls back to it when offline. */

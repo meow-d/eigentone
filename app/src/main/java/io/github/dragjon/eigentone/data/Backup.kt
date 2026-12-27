@@ -166,7 +166,10 @@ object BackupCodec {
             reverbAmount = safe(tone.reverbAmount, 0.6).coerceIn(0.0, 1.0),
             targetId = HeadphoneTarget.of(tone.targetId)?.id,
             correctionInfo = tone.correctionInfo?.let { info ->
-                info.copy(aim = ShapeText.cleanCurve(info.aim)).takeIf { it.aim.isNotEmpty() }
+                info.copy(
+                    aim = ShapeText.cleanCurve(info.aim),
+                    measurement = info.measurement?.takeIf(AutoEqCatalog::isValidSource),
+                ).takeIf { it.aim.isNotEmpty() }
             },
             graphicDetail = tone.graphicDetail?.takeIf { it.bands in GraphicEq.BAND_OPTIONS && it.bands > bands && it.gains.size == it.bands }
                 ?.let { FaderDetail(it.bands, it.gains.map { db -> GraphicEq.snapChange(safe(db, 0.0)) }) },

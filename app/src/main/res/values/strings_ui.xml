@@ -1629,4 +1629,24 @@ It runs only while music plays. The live analyser measures the level too, so whi
     <string name="ui_group_look" formatted="false">Look and feel</string>
     <string name="ui_group_setup" formatted="false">Setup</string>
     <string name="ui_group_help" formatted="false">Help</string>
+    <string name="ui_custom_target" formatted="false">Custom target</string>
+    <string name="ui_upload_target" formatted="false">Upload target…</string>
+    <string name="ui_uploaded_target" formatted="false">Uploaded target</string>
+    <string name="ui_target_file_problem" formatted="false">Could not read that target. Use a CSV or text file with frequency and level columns.</string>
+    <string name="ui_could_not_fit_target" formatted="false">Could not fit filters to that measurement and target. Try another measurement or target.</string>
+    <string name="ui_fitting_filters" formatted="false">Fitting filters…</string>
+    <string name="help_custom_target_title" formatted="false">Custom target</string>
+    <string name="help_custom_target_body" formatted="false">Customise the AutoEq target if you would rather not use the defaults. Targets with (no preference applied) are also provided, so that you can customise preference adjustments yourself with the rest of the app.</string>
+    <string name="ui_auto_target_autoeq_in_ear_bass" formatted="false">AutoEq in-ear (+8 dB bass) (default)</string>
+    <string name="ui_auto_target_autoeq_in_ear_bass_description" formatted="false">AutoEq\'s default target.</string>
+    <string name="ui_auto_target_autoeq_in_ear_raw" formatted="false">AutoEq in-ear (no preference applied)</string>
+    <string name="ui_auto_target_jm1_tilt" formatted="false">JM-1 population average (-1 dB/oct tilt)</string>
+    <string name="ui_auto_target_jm1_tilt_description" formatted="false">Sometimes known as the \"new meta\" tuning. It estimates how an IEM should sound to feel flat to the average person. Superseded by the Headphones.com population average.</string>
+    <string name="ui_auto_target_jm1_raw" formatted="false">JM-1 population average (no preference applied)</string>
+    <string name="ui_auto_target_headphones_com_raw" formatted="false">Headphones.com population average (no preference applied)</string>
+    <string name="ui_auto_target_headphones_com_raw_description" formatted="false">The current state of the art flat target.</string>
+    <string name="ui_auto_target_harman_in_ear_2019_pref" formatted="false">Harman in-ear 2019 (Harman preference filters applied)</string>
+    <string name="ui_auto_target_harman_in_ear_2019_raw" formatted="false">Harman in-ear 2019 (no preference applied)</string>
+    <string name="ui_auto_target_harman_over_ear_2018_pref" formatted="false">Harman over-ear 2018 (Harman preference filters applied)</string>
+    <string name="ui_auto_target_harman_over_ear_2018_raw" formatted="false">Harman over-ear 2018 (no preference applied)</string>
 </resources>

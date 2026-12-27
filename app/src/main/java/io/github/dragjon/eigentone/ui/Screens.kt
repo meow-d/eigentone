@@ -3397,6 +3397,7 @@ private fun HeadphonesTab(state: AppState) {
     val output by Repo.output.collectAsStateWithLifecycle()
     val attenuation by Repo.attenuationDb.collectAsStateWithLifecycle()
     var finding by remember { mutableStateOf(false) }
+    var customTarget by remember { mutableStateOf(false) }
     var tuning by remember { mutableStateOf(false) }
     var measuringRoom by remember { mutableStateOf(false) }
     val preset = state.current
@@ -3404,6 +3405,7 @@ private fun HeadphonesTab(state: AppState) {
 
     val kind = output.kind
     val hasCorrection = preset.filters.any { it.gainDb != 0.0 || !it.type.hasGain } || preset.tone.importedCurve.isNotEmpty()
+    val correctionSource = preset.tone.correctionInfo?.measurement
 
     Row(Modifier.padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(painterResource(kind.icon()), contentDescription = null, tint = Palette.Lit, modifier = Modifier.padding(end = 12.dp).size(28.dp))
@@ -3435,6 +3437,13 @@ private fun HeadphonesTab(state: AppState) {
     if (kind.isWorn || hasCorrection || canMeasure) SettingsSection(stringResource(R.string.ui_hp_correction)) {
         if (kind.isWorn) {
             ActionRow(stringResource(if (kind == OutputKind.EARBUDS) R.string.ui_find_earbuds else R.string.ui_find_headphones), Help.find) { finding = true }
+            RowDivider()
+            ActionRow(
+                stringResource(R.string.ui_custom_target),
+                Help.customTarget,
+                detail = if (correctionSource == null) stringResource(R.string.ui_find_my_headphones_first) else null,
+                enabled = correctionSource != null,
+            ) { customTarget = true }
         }
         if (canMeasure) {
             ActionRow(stringResource(R.string.ui_measure_action), Help.measure, detail = stringResource(R.string.ui_measure_action_detail)) { measuringRoom = true }
@@ -3518,6 +3527,16 @@ private fun HeadphonesTab(state: AppState) {
             finding = false
             // A correction is the moment people find it too neutral, so offer this straight away, once the
             // search has finished closing rather than over it.
+            scope.launch {
+                kotlinx.coroutines.delay(DIALOG_GAP_MS)
+                tuning = true
+            }
+        }
+    }
+    if (customTarget && correctionSource != null) {
+        CustomTargetDialog(correctionSource, onDismiss = { customTarget = false }) { result ->
+            scope.notify(snackbar, result)
+            customTarget = false
             scope.launch {
                 kotlinx.coroutines.delay(DIALOG_GAP_MS)
                 tuning = true
@@ -4082,7 +4101,7 @@ fun AutoEqDialog(onDismiss: () -> Unit, onImported: (String) -> Unit) {
         title = { Text(stringResource(R.string.ui_find_headphones)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(colors = fieldColors(), 
+                OutlinedTextField(colors = fieldColors(),
                     value = query,
                     onValueChange = {
                         query = it

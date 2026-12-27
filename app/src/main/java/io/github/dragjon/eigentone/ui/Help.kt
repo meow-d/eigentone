@@ -135,6 +135,7 @@ object Help {
     val saveNew = Tip(R.string.help_save_new_title, R.string.help_save_new_body)
     val update = Tip(R.string.help_update_title, R.string.help_update_body)
     val find = Tip(R.string.help_find_title, R.string.help_find_body)
+    val customTarget = Tip(R.string.help_custom_target_title, R.string.help_custom_target_body)
     val compressor = Tip(R.string.help_compressor_title, R.string.help_compressor_body)
     val compressorBand = Tip(R.string.help_compressor_band_title, R.string.help_compressor_band_body)
     val compressorThreshold = Tip(R.string.help_compressor_threshold_title, R.string.help_compressor_threshold_body)
